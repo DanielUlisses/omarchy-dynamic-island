@@ -94,7 +94,7 @@ Item {
     island.chatAttachments = []
   }
 
-  // "claude-opus-5-5" → "Opus 5.5"
+  // "claude-opus-5-6" → "Opus 5.6"
   function modelLabel(m) {
     var g = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?/.exec(m || "")
     if (!g) return m

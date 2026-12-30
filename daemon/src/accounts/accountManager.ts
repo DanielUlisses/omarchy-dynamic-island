@@ -60,7 +60,7 @@ export interface ProfileStatus {
   checkedAt: number;
 }
 
-export const CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+export const CLAUDE_MODELS = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
 
 const ID_RE = /^[A-Za-z0-9_.-]{1,48}$/;
 
@@ -110,7 +110,7 @@ export function registerClaudeProfiles(dirs: string[]): string[] {
     const label = id.charAt(0).toUpperCase() + id.slice(1);
     const home = os.homedir();
     const shown = canon.startsWith(home + "/") ? "~" + canon.slice(home.length) : canon;
-    accounts.profiles.push({ id, label, kind: "claude", configDir: shown, models: CLAUDE_MODELS, defaultModel: "claude-opus-5-5" });
+    accounts.profiles.push({ id, label, kind: "claude", configDir: shown, models: CLAUDE_MODELS, defaultModel: "claude-opus-5-6" });
     out.push(`added profile "${id}" (${shown || "~/.claude"}) to ${file}`);
   }
   if (out.length > 0) {
@@ -127,7 +127,7 @@ export function defaultAccounts(): AccountsFile {
     version: 1,
     active: "claude",
     profiles: [
-      { id: "claude", label: "Claude", kind: "claude", configDir: "", models: CLAUDE_MODELS, defaultModel: "claude-opus-5-5" },
+      { id: "claude", label: "Claude", kind: "claude", configDir: "", models: CLAUDE_MODELS, defaultModel: "claude-opus-5-6" },
       { id: "ollama", label: "Ollama", kind: "ollama", baseUrl: "http://127.0.0.1:11434" },
     ],
   };
@@ -443,7 +443,7 @@ export class AccountManager extends EventEmitter {
     const models = p.kind === "claude" || p.kind === "anthropic-api" ? (p.models?.length ? p.models : CLAUDE_MODELS) : (p.models ?? []);
     const wanted = this.chatDefaults().model;
     if (wanted && models.includes(wanted)) return wanted;
-    return p.defaultModel || (p.kind === "ollama" ? models[0] ?? "" : "claude-opus-5-5");
+    return p.defaultModel || (p.kind === "ollama" ? models[0] ?? "" : "claude-opus-5-6");
   }
 
   /** What the island shows: every profile with its numbers and how many sessions run on it. */
@@ -454,7 +454,7 @@ export class AccountManager extends EventEmitter {
         id: p.id, label: p.label, kind: p.kind, color: p.color ?? "",
         active: p.id === this.file.active,
         models: p.kind === "claude" ? (p.models?.length ? p.models : CLAUDE_MODELS) : p.kind === "anthropic-api" ? (p.models?.length ? p.models : CLAUDE_MODELS) : (p.models ?? []),
-        defaultModel: p.defaultModel ?? (p.kind === "ollama" ? (p.models?.[0] ?? "") : "claude-opus-5-5"),
+        defaultModel: p.defaultModel ?? (p.kind === "ollama" ? (p.models?.[0] ?? "") : "claude-opus-5-6"),
         fiveHour: s?.usage?.fiveHour ?? null,
         sevenDay: s?.usage?.sevenDay ?? null,
         updatedAt: s?.usage?.updatedAt ?? 0,
