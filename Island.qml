@@ -1315,7 +1315,10 @@ Item {
   })
   readonly property var viewCounts: ({ inbox: inbox.length, outputs: audioOutputs.length,
     approval: assistantSource.approval,
+    chat: workspaceTab === "chat" ? chatSize : null,
     calendarSettings: calendarAdding ? calendarSource.sources.filter(function(l) { return l !== calendarSource.holidayLink }).length + 1 : 0 })
+  // Island Chat's own size, a third of the screen it is on.
+  readonly property var chatSize: Model.chatSize(targetScreen ? targetScreen.width : 0, targetScreen ? targetScreen.height : 0, s(1000) / 1000)
   readonly property var viewSize: {
     var v = Model.sizeFor(view, viewCounts, notchSize)
     // The resting pill grows to fit what the ticker is showing, so the
@@ -1776,7 +1779,7 @@ Item {
     // Tall enough for the biggest view (the workspace, or a list at its
     // longest) plus room for its shadow; only the island itself takes input,
     // the rest of the strip is click-through.
-    implicitHeight: root.s(Model.tallestView() + 24) + root.topMargin
+    implicitHeight: root.s(Math.max(Model.tallestView(), root.chatSize.h) + 24) + root.topMargin
     color: "transparent"
 
     WlrLayershell.namespace: "dynamic-island"

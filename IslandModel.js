@@ -148,12 +148,57 @@ function approvalSize(approval) {
   return { w: 540, h: 18 + 22 + 6 + 36 + rows * 34 + (rows - 1) * 4 + (q.multiSelect ? 38 : 0) + 20, r: 40 }
 }
 
+// A chat answer in pieces: Markdown prose, and each fenced code block on its
+// own (without the fence), so a block can have its own copy button. A fence
+// still open, while the answer streams in, runs to the end.
+function messageParts(text) {
+  var out = [], lines = String(text || "").split("\n"), buf = [], fence = null
+  function flush(code, lang) {
+    var body = buf.join("\n")
+    buf = []
+    if (code) out.push({ code: true, lang: lang, text: body })
+    else if (body.trim() !== "") out.push({ code: false, lang: "", text: body.replace(/^\n+|\s+$/g, "") })
+  }
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i]
+    if (fence === null) {
+      var m = /^(\s*)(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/.exec(line)
+      if (m) { flush(false, ""); fence = { indent: m[1].length, mark: m[2], lang: m[3] }; continue }
+      buf.push(line)
+    } else {
+      var end = line.trim()
+      if (end.length >= fence.mark.length && end.split(fence.mark.charAt(0)).join("") === "") { flush(true, fence.lang); fence = null; continue }
+      // A block inside a list is indented as a whole: take that off.
+      var cut = 0
+      while (cut < fence.indent && (line.charAt(cut) === " " || line.charAt(cut) === "\t")) cut++
+      buf.push(line.slice(cut))
+    }
+  }
+  if (fence !== null) flush(true, fence.lang)
+  else flush(false, "")
+  return out
+}
+
+// Island Chat takes a third of the screen: half its width and two thirds of
+// its height, or wider and shorter where half the width is less than the
+// other tabs get (a portrait monitor). `unit` is the pixels one island unit
+// takes, so the third holds at any scale.
+function chatSize(screenW, screenH, unit) {
+  var least = sizes["workspace-expanded"]
+  if (!(screenW > 0) || !(screenH > 0) || !(unit > 0)) return least
+  var sw = screenW / unit, sh = screenH / unit
+  var w = Math.min(sw * 0.95, Math.max(least.w, sw / 2))
+  var h = Math.min(sh * 0.9, Math.max(least.h, sw * sh / 3 / w))
+  return { w: Math.round(w), h: Math.round(h), r: least.r }
+}
+
 function sizeFor(view, counts, notch) {
   var base
   if (view === "approval") base = approvalSize(counts && counts.approval)
   else if (view === "inbox-expanded") base = inboxSize(counts && counts.inbox || 0)
   else if (view === "outputs-expanded") base = outputsSize(counts && counts.outputs || 0)
   else if (view === "calendar-expanded" && counts && counts.calendarSettings) base = calendarSettingsSize(counts.calendarSettings - 1)
+  else if (view === "workspace-expanded" && counts && counts.chat) base = counts.chat
   else base = sizes[view] || sizes["idle"]
   if (!notch || !(notch.w > 0) || compactViews.indexOf(view) === -1) return base
   var h = Math.max(base.h, notch.h > 0 ? notch.h : base.h)

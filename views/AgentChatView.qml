@@ -34,6 +34,17 @@ Item {
   // Messages already on screen: the list is rebuilt on every update, and only
   // new ones should rise in.
   property var shownIds: ({})
+  readonly property var noMessage: ({ id: "", role: "assistant", text: "", tools: [], attachments: [] })
+
+  function copyText(text) { Quickshell.execDetached(["wl-copy", "--", text]) }
+  // Typing while a message holds the focus (text selected in it) goes on in the prompt.
+  function typeOn(e) {
+    if ((e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) { if (!e.matches(StandardKey.Copy) && !e.matches(StandardKey.SelectAll)) chatKey(e); return }
+    if (e.text === "" || e.text.charCodeAt(0) < 32) return
+    input.forceActiveFocus()
+    input.insert(input.cursorPosition, e.text)
+    e.accepted = true
+  }
   onChatChanged: if (chat.messages.length === 0) shownIds = ({})
 
   function cycleAccount() {
@@ -178,7 +189,7 @@ Item {
       anchors.bottom: inputBar.top
       anchors.bottomMargin: island.s(8)
       visible: view.chat.messages.length === 0 && island.chatAttachments.length === 0
-      text: "Ctrl+A agent  ·  Ctrl+M model  ·  Ctrl+S account  ·  Ctrl+N new"
+      text: "Ctrl+A agent  ·  Ctrl+M model  ·  Ctrl+S account  ·  Ctrl+N new  ·  Shift+Enter new line"
       textFormat: Text.PlainText
       renderType: Text.NativeRendering
       font.family: island.textFamily
@@ -202,9 +213,16 @@ Item {
       clip: true
       spacing: island.s(10)
       boundsBehavior: Flickable.StopAtBounds
-      model: view.chat.messages
-      onCountChanged: Qt.callLater(function() { list.positionViewAtEnd() })
-      onContentHeightChanged: if (view.chat.busy) positionViewAtEnd()
+      // The count, not the array: an answer streaming in then updates its
+      // message in place, and a selection or the scroll position survives.
+      model: view.chat.messages.length
+      // Stays on the newest text until you scroll up to read; scrolling back
+      // down to the end, or a new message, picks it up again.
+      property bool follow: true
+      onMovementStarted: follow = false
+      onMovementEnded: follow = contentY + height >= originY + contentHeight - island.s(12)
+      onCountChanged: { follow = true; Qt.callLater(function() { list.positionViewAtEnd() }) }
+      onContentHeightChanged: if (follow) Qt.callLater(function() { if (list.follow) list.positionViewAtEnd() })
       footer: Item {
         width: list.width
         height: view.thinking ? island.s(26) : 0
@@ -253,9 +271,12 @@ Item {
 
       delegate: Item {
         id: msg
-        required property var modelData
         required property int index
+        readonly property var modelData: view.chat.messages[index] || view.noMessage
         readonly property bool mine: modelData.role === "user"
+        // What you wrote is one plain piece; an answer is prose and code blocks.
+        readonly property var parts: modelData.role === "assistant" ? Model.messageParts(modelData.text)
+          : [{ code: false, lang: "", text: modelData.text || "" }]
         width: ListView.view.width
         height: bubble.height
         // Copy the message's text to the clipboard (the Markdown source, not the rendering).
@@ -284,26 +305,116 @@ Item {
           anchors.right: msg.mine ? parent.right : undefined
           anchors.left: msg.mine ? undefined : parent.left
           width: msg.mine ? Math.min(parent.width * 0.8, body.implicitWidth + island.s(28)) : parent.width
-          height: body.implicitHeight + badges.height + (msg.mine ? island.s(14) : island.s(4))
+          height: body.height + badges.height + (msg.mine ? island.s(14) : island.s(4))
           radius: msg.mine ? Math.min(height / 2, island.s(16)) : 0
           color: msg.modelData.role === "error" ? Util.alpha(island.urgentColor, 0.16)
             : (msg.mine ? Util.alpha(island.fg, 0.1) : "transparent")
 
-          Text {
+          Column {
             id: body
             x: msg.mine ? island.s(14) : island.s(2)
             y: msg.mine ? island.s(7) : island.s(2)
-            width: msg.mine ? Math.min(implicitWidth, msg.width * 0.8 - island.s(28)) : msg.width - island.s(4)
-            text: (msg.modelData.attachments.length ? "📎 " + msg.modelData.attachments.join(", ") + "\n" : "")
-              + (msg.modelData.text || "")
-            textFormat: msg.mine ? Text.PlainText : Text.MarkdownText
-            wrapMode: Text.Wrap
-            lineHeight: msg.mine ? 1 : 1.12
-            font.family: island.textFamily
-            font.pixelSize: island.f(13)
-            font.weight: msg.mine ? Font.Medium : Font.Normal
-            color: island.fg
-            onLinkActivated: function(link) { island.openLink(link) }
+            width: msg.mine ? bubble.width - island.s(28) : msg.width - island.s(4)
+            spacing: island.s(8)
+
+            Text {
+              visible: msg.modelData.attachments.length > 0
+              text: "📎 " + msg.modelData.attachments.join(", ")
+              textFormat: Text.PlainText
+              width: Math.min(implicitWidth, msg.width * 0.8 - island.s(28))
+              elide: Text.ElideRight
+              font.family: island.textFamily
+              font.pixelSize: island.f(12)
+              color: island.fgDim
+            }
+
+            Repeater {
+              model: msg.parts.length
+              delegate: Item {
+                id: part
+                required property int index
+                readonly property var piece: msg.parts[index] || ({ code: false, lang: "", text: "" })
+                readonly property bool code: piece.code
+                property bool copied: false
+                implicitWidth: partText.implicitWidth
+                width: msg.mine ? Math.min(implicitWidth, msg.width * 0.8 - island.s(28)) : body.width
+                height: code ? codeBox.height : partText.contentHeight
+                visible: piece.text !== "" || code
+                Timer { id: partReset; interval: 1400; onTriggered: part.copied = false }
+
+                // A code block: its language and a copy button on top, the code under them.
+                Rectangle {
+                  id: codeBox
+                  visible: part.code
+                  width: parent.width
+                  height: codeHead.height + partText.contentHeight + island.s(14)
+                  radius: island.s(12)
+                  color: Util.alpha(island.fg, 0.06)
+                  border.width: 1
+                  border.color: Util.alpha(island.fg, 0.08)
+
+                  Item {
+                    id: codeHead
+                    width: parent.width
+                    height: island.s(26)
+                    Text {
+                      x: island.s(12)
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: part.piece.lang || "code"
+                      textFormat: Text.PlainText
+                      font.family: island.fontFamily
+                      font.pixelSize: island.f(10)
+                      color: island.fgDim
+                    }
+                    Text {
+                      id: codeCopy
+                      objectName: "codeCopy"
+                      anchors.right: parent.right
+                      anchors.rightMargin: island.s(12)
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: part.copied ? "󰄬 Copied" : "󰆏 Copy"
+                      textFormat: Text.PlainText
+                      font.family: island.fontFamily
+                      font.pixelSize: island.f(10)
+                      color: part.copied ? island.greenColor : (codeMouse.containsMouse ? island.fg : island.fgDim)
+                      MouseArea {
+                        id: codeMouse
+                        anchors.fill: parent
+                        anchors.margins: -island.s(6)
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: { view.copyText(part.piece.text); part.copied = true; partReset.restart() }
+                      }
+                    }
+                  }
+                }
+
+                // Read-only, so it can be selected with the mouse and copied with Ctrl+C.
+                TextEdit {
+                  id: partText
+                  objectName: "partText"
+                  x: part.code ? island.s(12) : 0
+                  y: part.code ? codeHead.height : 0
+                  width: part.width - x * 2
+                  readOnly: true
+                  selectByMouse: true
+                  textFormat: msg.mine || part.code || msg.modelData.role === "error" ? TextEdit.PlainText : TextEdit.MarkdownText
+                  text: part.piece.text
+                  wrapMode: part.code ? TextEdit.WrapAnywhere : TextEdit.Wrap
+                  font.family: part.code ? island.fontFamily : island.textFamily
+                  font.pixelSize: island.f(part.code ? 13 : 14)
+                  font.weight: msg.mine ? Font.Medium : Font.Normal
+                  color: island.fg
+                  selectionColor: Util.alpha(island.accentColor, 0.4)
+                  selectedTextColor: island.fg
+                  onActiveFocusChanged: if (!activeFocus) deselect()
+                  onLinkActivated: function(link) { island.openLink(link) }
+                  Keys.onEscapePressed: island.collapse()
+                  Keys.onPressed: function(e) { view.typeOn(e) }
+                  HoverHandler { cursorShape: partText.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
+                }
+              }
+            }
           }
 
           Rectangle {
@@ -336,7 +447,7 @@ Item {
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
               onClicked: {
-                Quickshell.execDetached(["wl-copy", "--", msg.modelData.text])
+                view.copyText(msg.modelData.text)
                 msg.copied = true
                 copiedReset.restart()
               }
@@ -346,7 +457,7 @@ Item {
           Flow {
             id: badges
             x: body.x
-            y: body.y + body.implicitHeight + (msg.modelData.tools.length ? island.s(6) : 0)
+            y: body.y + body.height + (msg.modelData.tools.length ? island.s(6) : 0)
             width: bubble.width - island.s(8)
             spacing: island.s(5)
             height: msg.modelData.tools.length ? implicitHeight + island.s(2) : 0
@@ -423,8 +534,9 @@ Item {
       anchors.left: parent.left
       anchors.right: parent.right
       anchors.bottom: parent.bottom
-      height: island.s(42)
-      radius: height / 2
+      // One line to start with; grows with what is typed, up to eight, then scrolls.
+      height: Math.max(island.s(42), Math.min(input.contentHeight, inputLine.height * 8) + island.s(20))
+      radius: island.s(21)
       color: Util.alpha(island.fg, input.activeFocus ? 0.1 : 0.07)
       border.width: 1
       border.color: Util.alpha(input.activeFocus ? island.accentColor : island.fg, input.activeFocus ? 0.45 : 0.06)
@@ -435,7 +547,8 @@ Item {
         id: captureButton
         anchors.left: parent.left
         anchors.leftMargin: island.s(6)
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: (island.s(42) - height) / 2
         glyph: "󰹑"
         glyphSize: island.f(14)
         color: island.fgDim
@@ -443,32 +556,64 @@ Item {
         onClicked: island.captureRegion()
       }
 
-      TextInput {
-        id: input
+      TextMetrics {
+        id: inputMetrics
+        font: input.font
+        text: "X"
+      }
+      Item { id: inputLine; height: inputMetrics.height }
+
+      Flickable {
+        id: inputFlick
         anchors.left: captureButton.right
         anchors.leftMargin: island.s(4)
         anchors.right: sendButton.left
         anchors.rightMargin: island.s(8)
         anchors.verticalCenter: parent.verticalCenter
+        height: Math.min(input.contentHeight, inputLine.height * 8)
+        contentWidth: width
+        contentHeight: input.contentHeight
+        boundsBehavior: Flickable.StopAtBounds
         clip: true
-        font.family: island.textFamily
-        font.pixelSize: island.f(13)
-        color: island.fg
-        selectionColor: Util.alpha(island.accentColor, 0.4)
-        enabled: view.assistant.connected
-        focus: true
-        onAccepted: view.send()
-        Keys.onEscapePressed: island.collapse()
-        Keys.onPressed: function(e) { view.chatKey(e) }
 
-        Text {
-          anchors.fill: parent
-          verticalAlignment: Text.AlignVCenter
-          visible: !input.text
-          text: view.chat.messages.length > 0 ? "Continue…" : (view.hubMode ? "Ask the hub, or #07…" : (view.secretary ? "Ask your secretary…" : "Ask the island…"))
-          textFormat: Text.PlainText
-          font: input.font
-          color: Util.alpha(island.fg, 0.38)
+        TextEdit {
+          id: input
+          width: inputFlick.width
+          wrapMode: TextEdit.Wrap
+          textFormat: TextEdit.PlainText
+          selectByMouse: true
+          font.family: island.textFamily
+          font.pixelSize: island.f(14)
+          color: island.fg
+          selectionColor: Util.alpha(island.accentColor, 0.4)
+          enabled: view.assistant.connected
+          focus: true
+          // Keep the cursor's line in sight once the text scrolls.
+          onCursorRectangleChanged: {
+            var c = cursorRectangle
+            if (c.y < inputFlick.contentY) inputFlick.contentY = c.y
+            else if (c.y + c.height > inputFlick.contentY + inputFlick.height) inputFlick.contentY = c.y + c.height - inputFlick.height
+          }
+          Keys.onEscapePressed: island.collapse()
+          // Enter sends, Shift+Enter starts a new line.
+          Keys.onPressed: function(e) {
+            if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
+              e.accepted = true
+              view.send()
+              return
+            }
+            view.chatKey(e)
+          }
+
+          Text {
+            anchors.fill: parent
+            verticalAlignment: Text.AlignVCenter
+            visible: !input.text
+            text: view.chat.messages.length > 0 ? "Continue…" : (view.hubMode ? "Ask the hub, or #07…" : (view.secretary ? "Ask your secretary…" : "Ask the island…"))
+            textFormat: Text.PlainText
+            font: input.font
+            color: Util.alpha(island.fg, 0.38)
+          }
         }
       }
 
@@ -477,7 +622,8 @@ Item {
         id: sendButton
         anchors.right: parent.right
         anchors.rightMargin: island.s(6)
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: island.s(6)
         width: island.s(30)
         height: width
         radius: width / 2

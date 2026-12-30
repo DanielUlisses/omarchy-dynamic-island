@@ -81,3 +81,24 @@ test("a calendar event matches the hub's meeting by UID and start", () => {
   assert.equal(M.captureRequest(meetings[0], "/m/x.transcript.md"),
     'Run the call-capture skill for tk-hub meeting 123 ("BSS weekly"). The transcript is at /m/x.transcript.md.');
 });
+
+test("Island Chat takes a third of the screen, the other tabs keep their size", () => {
+  const size = (w: number, h: number, unit = 1) => ({ ...M.chatSize(w, h, unit) });
+  assert.deepEqual(size(1920, 1080), { w: 960, h: 720, r: 44 });
+  assert.deepEqual(size(1920, 1080, 1.25), { w: 768, h: 576, r: 44 });
+  // Portrait: no narrower than the other tabs, still a third.
+  assert.deepEqual(size(1080, 1920), { w: 720, h: 960, r: 44 });
+  assert.deepEqual(size(0, 0), { w: 720, h: 400, r: 44 });
+  assert.deepEqual({ ...M.sizeFor("workspace-expanded", { chat: size(1920, 1080) }, null) }, { w: 960, h: 720, r: 44 });
+  assert.deepEqual({ ...M.sizeFor("workspace-expanded", { chat: null }, null) }, { w: 720, h: 400, r: 44 });
+});
+
+test("a chat answer splits into prose and code blocks", () => {
+  const parts = (t: string) => Array.from(M.messageParts(t) as ArrayLike<{ code: boolean; lang: string; text: string }>, (p) => [p.code ? p.lang || "code" : "-", p.text]);
+  assert.deepEqual(parts("Hi\n\n```bash\nip a\n\nip r\n```\n\nDone."), [["-", "Hi"], ["bash", "ip a\n\nip r"], ["-", "Done."]]);
+  assert.deepEqual(parts("1. Run\n   ```\n   a\n     b\n   ```\n2. Next"), [["-", "1. Run"], ["code", "a\n  b"], ["-", "2. Next"]]);
+  // Still streaming: the open block runs to the end.
+  assert.deepEqual(parts("See\n```py\nx = 1"), [["-", "See"], ["py", "x = 1"]]);
+  assert.deepEqual(parts("Use `ls` or ```ls``` inline"), [["-", "Use `ls` or ```ls``` inline"]]);
+  assert.deepEqual(parts(""), []);
+});
