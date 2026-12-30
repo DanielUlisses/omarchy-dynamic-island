@@ -143,7 +143,7 @@ apply as soon as you save the file.
 | `approvalCard` | `true` | Open the island by itself when an agent asks for permission or asks a question |
 | `secretaryPath` | `"~/secretary"` | Your [secretary](#secretary) checkout, for Island Chat's Secretary workspace |
 | `chatWorkspace` | `"island"` | Where Island Chat starts: `"island"` or `"secretary"` (needs a CLAUDE.md in `secretaryPath`) |
-| `chatModel` | `""` | The model Island Chat starts on, e.g. `"claude-sonnet-5-5"`, when the account offers it; empty for the account's default |
+| `chatModel` | `""` | The model Island Chat starts on, e.g. `"claude-sonnet-5-6"`, when the account offers it; empty for the account's default |
 | `clockFormat` | `"h:mm AP"` | Qt date format for the expanded clock |
 | `mediaLingerSeconds` | `30` | How long a paused track stays in the island |
 | `notchWidth`, `notchHeight`, `notchRadius` | `0` | Fit a real display cutout: see below |

@@ -45,7 +45,7 @@ const IMAGE_TYPES: Record<string, "image/png" | "image/jpeg" | "image/gif" | "im
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
 };
 /** Models that take the server-side refusal fallback ("default" form). */
-const FALLBACK_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-1"];
+const FALLBACK_MODELS = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-1"];
 
 const ISLAND_PROMPT =
   "You are the Omarchy desktop assistant, living in the Dynamic Island at the top of the user's screen. " +
@@ -372,7 +372,7 @@ export class AgentChat extends EventEmitter {
 
   private async viaApi(profile: Profile, text: string, blocks: ApiBlock[], reply: ChatMessage): Promise<void> {
     const client = new Anthropic({ apiKey: await this.ctx.accounts.apiKey(profile) });
-    const model = this.model || "claude-opus-5-5";
+    const model = this.model || "claude-opus-5-6";
     const tools: Anthropic.Beta.BetaTool[] = TOOLS.map((t) => ({
       name: t.name, description: t.description, input_schema: jsonSchema(t) as Anthropic.Beta.BetaTool.InputSchema,
     }));
