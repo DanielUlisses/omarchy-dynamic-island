@@ -49,8 +49,8 @@ test("local agents' requests stay on their own screen by default", async () => {
   assert.equal(await hook(ASK), "");
   assert.equal(await hook({ ...ASK, tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Which?", options: [{ label: "A" }] }] } }), "");
   assert.equal(cards, 0);
-  // Island Chat's own requests (Local, Secretary) still get their card.
-  const { id, decision } = store.requestApproval({ source: "chat", sessionId: "island-local", agent: "pi", project: "Local", herdrPane: "", tool: "Bash", input: { command: "ls" } });
+  // Island Chat's own requests still get their card.
+  const { id, decision } = store.requestApproval({ source: "chat", sessionId: "island-chat", agent: "claude", project: "Island Chat", herdrPane: "", tool: "Bash", input: { command: "ls" } });
   assert.equal(store.approvals()[0].id, id);
   store.decide(id, { kind: "allow" });
   assert.deepEqual(await decision, { kind: "allow" });

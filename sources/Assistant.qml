@@ -31,7 +31,7 @@ Item {
   property var accounts: []
   property var totals: ({ added: 0, removed: 0 })
   property var secretary: ({ path: "", present: false })
-  property var chat: ({ busy: false, messages: [], profileId: "", model: "", workspace: "island", error: "", status: "", asking: "", local: { available: false } })
+  property var chat: ({ busy: false, messages: [], profileId: "", model: "", workspace: "island", error: "" })
 
   // Transcribed meetings, newest first (daemon: meetings.list).
   property var meetings: []

@@ -55,8 +55,6 @@ export interface Approval {
   tool: string;
   summary: string;
   detail: string;
-  /** Why it is asked, when the asker says so (pi's guard); the card then shows `detail` in full. */
-  reason: string;
   questions: Question[];
   canAlwaysAllow: boolean;
   createdAt: number;
@@ -254,20 +252,16 @@ export class SessionStore extends EventEmitter {
   requestApproval(req: {
     source: "hook" | "chat"; sessionId: string; agent: string; project: string; herdrPane: string;
     tool: string; input: Record<string, unknown> | undefined; canAlwaysAllow?: boolean;
-    /** Shown instead of what the input says. */
-    detail?: string; reason?: string;
   }): { id: string; decision: Promise<Decision | null> } {
     const id = `ap${this.nextApprovalId++}`;
     const questions = req.tool === "AskUserQuestion" ? questionsOf(req.input) : [];
-    const detail = req.detail !== undefined ? req.detail
-      : req.tool === "Bash" ? asString(req.input?.command)
+    const detail = req.tool === "Bash" ? asString(req.input?.command)
       : req.tool === "Edit" ? asString(req.input?.new_string)
       : JSON.stringify(req.input ?? {}, null, 2);
     const approval: Approval = {
       id, source: req.source, sessionId: req.sessionId, agent: req.agent, project: req.project,
-      herdrPane: req.herdrPane, tool: req.tool, summary: req.detail !== undefined ? toolSummary("", { command: req.detail }) : toolSummary(req.tool, req.input),
+      herdrPane: req.herdrPane, tool: req.tool, summary: toolSummary(req.tool, req.input),
       detail: detail.length > 4000 ? detail.slice(0, 3999) + "…" : detail,
-      reason: req.reason ?? "",
       questions, canAlwaysAllow: req.canAlwaysAllow !== false && questions.length === 0, createdAt: Date.now(),
     };
     const s = this.sessions.get(req.sessionId);

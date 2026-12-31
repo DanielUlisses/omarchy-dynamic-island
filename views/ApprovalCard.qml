@@ -97,63 +97,21 @@ Item {
     }
   }
 
-  // ---- permission: why it is asked (the local assistant's guard), and what it wants to do
-  readonly property string reason: approval && !question ? (approval.reason || "") : ""
-  Text {
-    id: why
-    visible: card.reason !== ""
-    x: header.x
-    y: header.y + header.height + island.s(4)
-    width: header.width
-    height: visible ? island.s(18) : 0
-    text: card.reason
-    textFormat: Text.PlainText
-    renderType: Text.NativeRendering
-    elide: Text.ElideRight
-    font.family: island.textFamily
-    font.pixelSize: island.f(12)
-    color: card.tone
-  }
-
+  // ---- permission: what it wants to do
   Rectangle {
     id: what
     visible: !card.question
     x: header.x
-    y: why.visible ? why.y + why.height + island.s(8) : header.y + header.height + island.s(10)
+    y: header.y + header.height + island.s(10)
     width: header.width
-    height: card.reason ? card.height - y - island.s(10 + 26) - card.pad : island.s(card.compact ? 34 : 54)
+    height: island.s(card.compact ? 34 : 54)
     radius: island.s(14)
     color: Util.alpha(island.fg, 0.07)
     border.width: 1
     border.color: Util.alpha(island.fg, 0.06)
     clip: true
 
-    // All of it, scrolling when it is long: nothing is allowed unseen.
-    Flickable {
-      visible: card.reason !== ""
-      anchors.fill: parent
-      anchors.margins: island.s(10)
-      contentHeight: whole.implicitHeight
-      boundsBehavior: Flickable.StopAtBounds
-      clip: true
-      Text {
-        id: whole
-        objectName: "approvalDetail"
-        width: parent.width
-        text: card.reason && card.approval ? (card.approval.tool === "Bash" ? "$ " : "") + card.approval.detail : ""
-        textFormat: Text.PlainText
-        renderType: Text.NativeRendering
-        wrapMode: Text.WrapAnywhere
-        font.family: island.fontFamily
-        font.pixelSize: island.f(11)
-        // A ligature ("&&") broken over two lines loses half of itself.
-        font.features: { "liga": 0, "calt": 0 }
-        color: island.fg
-      }
-    }
-
     Text {
-      visible: card.reason === ""
       anchors.fill: parent
       anchors.margins: island.s(10)
       text: card.approval ? (card.approval.tool === "Bash" ? "$ " + (card.approval.detail || "") : (card.approval.summary || card.approval.detail || "")) : ""
