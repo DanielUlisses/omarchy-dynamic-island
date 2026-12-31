@@ -79,7 +79,7 @@ Item {
   }
 
   Marquee {
-    anchors.left: captureMark.visible ? captureMark.right : glyph.right
+    anchors.left: glyph.right
     anchors.leftMargin: island.s(10)
     anchors.right: view.canTranscribe ? micButton.left : countdown.left
     anchors.rightMargin: island.s(10)
