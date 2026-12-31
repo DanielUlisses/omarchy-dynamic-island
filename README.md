@@ -140,7 +140,8 @@ apply as soon as you save the file.
 | `assistant` | `true` | Connect to island-agent-daemon (see [Assistant](#assistant-approvals-diffs-plans-and-chat)); `false` turns the avatar, approvals, workspace and plan pill off |
 | `planPill` | `true` | The plan gauge (5-hour usage of the default account) at the right of the resting pill |
 | `avatarTracking` | `true` | The avatar's eyes follow the pointer while it is on screen |
-| `approvalCard` | `true` | Open the island by itself when an agent asks for permission or asks a question |
+| `approvalCard` | `true` | Open the island by itself on a waiting request: Island Chat's own, and local agents' with `agentApprovals` |
+| `agentApprovals` | `false` | Bring the permission requests and questions of agents running in a terminal or in Claude desktop to the island too. Off, they are asked only on the agent's own screen |
 | `secretaryPath` | `"~/secretary"` | Your [secretary](#secretary) checkout, for Island Chat's Secretary workspace |
 | `chatWorkspace` | `"island"` | Where Island Chat starts: `"island"` or `"secretary"` (needs a CLAUDE.md in `secretaryPath`) |
 | `localAgent` | `""` | The offline assistant's launcher, for Island Chat's [Local](#local) workspace, e.g. `"~/repos/omarchy-overrides/bin/pi-local"`; empty looks for `pi-local` on the `PATH` and in `~/.local/bin` |
@@ -400,7 +401,7 @@ herdr.
 
 | Piece | What it does |
 |---|---|
-| Approval card | When Claude Code asks for permission, the island opens by itself with the command or file, and **Allow**, **Always** (adds Claude's suggested rule), **Deny** and **Pane** (jump to its herdr pane). Questions (`AskUserQuestion`) show their options, one step at a time. Answering in the terminal instead works too; the card goes away |
+| Approval card | When Island Chat needs your OK (its own tools, Secretary, Local), the island opens by itself with the command or file, and **Allow**, **Always** (adds Claude's suggested rule), **Deny** and **Pane** (jump to its herdr pane). Questions (`AskUserQuestion`) show their options, one step at a time. With `agentApprovals` on, local Claude Code sessions ask here too; answering in the terminal instead works, and the card goes away |
 | Home | One agent at a time (‹ › pages through them, the one that needs you first): its avatar, what it did this turn step by step (Read ✓, Edit ✓, Bash …, Done), the file it is changing shown like an editor tab, and the last command with the tail of its output (PASS/FAIL). Every session's diffs are kept (the last 50 per session, up to 4,000 lines each) |. Two lists: **local** (sessions reporting through the hooks) and **herdr** (everything herdr publishes, on every machine, under Blocked, Done, Working and Idle, each with a **Go** button). Home takes the keyboard when it opens: **Ctrl+H** switches the list, **Ctrl+A** (or a click on the avatar) the next agent, **Ctrl+Shift+A** the previous one, **Ctrl+O** opens the selected one in herdr, ← → page
 | Plans | Every account's 5-hour and weekly usage, when each resets ("Resets in 1h 42m"), how many sessions use it, **Default** (new shells use it) and **herdr** (open a tab signed in to it). The pill is green below 50 %, orange to 80 % and red above |
 | Meetings | Everything you transcribed, grouped by meeting title, newest first. Per meeting: open the summary or transcript, **Ask** (attaches the transcript to Chat), **To-dos** (asks the agent for decisions, action items and open questions) and delete (press twice). Opens with `SUPER + ALT + M` (`island-ctl meetings`) |
@@ -424,9 +425,9 @@ numbers Claude Code passes to it. More logins: `--config-dir ~/.claude-work`
 Undo everything with `./install-hooks.sh --uninstall`.
 
 The hooks fail open. With the daemon down, or the island not answering,
-Claude Code carries on exactly as without them. Approvals are held on the
-`PermissionRequest` hook, so the island only asks when Claude Code itself
-would ask you; `PreToolUse` only reports what the agent is doing.
+Claude Code carries on exactly as without them. With `agentApprovals` on,
+approvals are held on the `PermissionRequest` hook, so the island only asks when
+Claude Code itself would ask you; `PreToolUse` only reports what the agent is doing.
 
 ### Keys
 

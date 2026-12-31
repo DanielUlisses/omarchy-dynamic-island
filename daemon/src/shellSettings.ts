@@ -31,3 +31,6 @@ export function islandSettings(): Record<string, unknown> {
   cache = { mtime, entry };
   return entry;
 }
+
+/** `agentApprovals`: hold local agents' permission requests for the island. Off unless it is `true`. */
+export const agentApprovals = (entry: Record<string, unknown>): boolean => entry.agentApprovals === true;

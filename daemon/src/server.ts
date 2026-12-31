@@ -30,6 +30,8 @@ export interface Services {
   hub: HubBridge;
   accounts: AccountManager;
   chat: AgentChat;
+  /** Whether a local session's permission requests are held for the island (`agentApprovals`). */
+  agentApprovals: () => boolean;
   /** Report hold/resume of approvals to herdr (pane.report_agent). */
   reportToHerdr: boolean;
 }
@@ -244,6 +246,8 @@ export class IslandServer {
     const s = store.ingest({ ...ev, hook_event_name: "PreToolUse" });
     const sessionId = s?.id ?? ev.session_id ?? "";
     const tool = ev.tool_name ?? "";
+    // No opinion: the agent asks on its own screen, and only there.
+    if (!this.s.agentApprovals()) return { decision: null };
     if (tool !== "AskUserQuestion" && store.isAlwaysAllowed(sessionId, tool)) return { decision: { kind: "allow" } };
 
     const { id, decision } = store.requestApproval({

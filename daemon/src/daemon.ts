@@ -12,7 +12,7 @@ import { HubBridge, hubSettings } from "./hub/hubBridge.js";
 import { findLauncher, PiBridge } from "./pi/piBridge.js";
 import { asObject, configDir, socketPath } from "./protocol.js";
 import { IslandServer } from "./server.js";
-import { islandSettings } from "./shellSettings.js";
+import { agentApprovals, islandSettings } from "./shellSettings.js";
 import { SessionStore } from "./store/sessionStore.js";
 
 /** Daemon settings: ~/.config/omarchy-dynamic-island/daemon.json (all optional). */
@@ -34,7 +34,7 @@ async function main(): Promise<void> {
   const accounts = new AccountManager();
   const pi = new PiBridge({ launcher: () => findLauncher(islandSettings().localAgent) });
   const chat = new AgentChat({ store, herdr, hub, accounts, pi });
-  const server = new IslandServer(socketPath(), { store, herdr, hub, accounts, chat, reportToHerdr: cfg.reportToHerdr });
+  const server = new IslandServer(socketPath(), { store, herdr, hub, accounts, chat, agentApprovals: () => agentApprovals(islandSettings()), reportToHerdr: cfg.reportToHerdr });
 
   if (!(await server.listen())) {
     console.error(`island-agent-daemon: already running on ${socketPath()}`);

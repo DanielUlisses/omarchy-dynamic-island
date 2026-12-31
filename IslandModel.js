@@ -1346,6 +1346,7 @@ var defaultSettings = {
   planPill: true,
   avatarTracking: true,
   approvalCard: true,
+  agentApprovals: false,
   secretaryPath: "~/secretary"
 }
 
