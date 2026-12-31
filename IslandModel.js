@@ -140,8 +140,19 @@ var compactViews = ["idle", "idle-hover", "media", "recording", "mic", "inbox", 
 
 // The approval card: a header, what the tool wants to do, and the buttons; a
 // question instead lists its options (four, then it scrolls).
+// One with a reason (the local assistant's guard) shows all it wants to run,
+// up to ten lines, then it scrolls: nothing is allowed unseen.
+var approvalLine = 15
+function approvalBox(approval, columns) {
+  var lines = String(approval.detail || "").split("\n"), rows = 0
+  for (var i = 0; i < lines.length; i++) rows += Math.max(1, Math.ceil(lines[i].length / (columns || 54)))
+  return Math.max(1, Math.min(10, rows)) * approvalLine + 20
+}
+
 function approvalSize(approval) {
   if (!approval) return sizes["approval"]
+  if (approval.reason && !(approval.questions && approval.questions.length > 0))
+    return { w: 540, h: 18 + 22 + 4 + 18 + 8 + approvalBox(approval) + 10 + 26 + 18, r: 40 }
   var q = approval.questions && approval.questions.length > 0 ? approval.questions[0] : null
   if (!q) return sizes["approval"]
   var rows = Math.max(1, Math.min(4, q.options.length))

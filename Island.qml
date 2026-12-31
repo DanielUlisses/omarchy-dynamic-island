@@ -792,7 +792,11 @@ Item {
   })
   // Who the avatar glows for: the busy agent's own colour.
   readonly property color avatarGlow: assistantSource.workingAgent ? assistantSource.workingAgent.color
-    : (assistantSource.chat.busy ? "#d97757" : accentColor)
+    : (assistantSource.chat.busy ? (assistantSource.chat.workspace === "local" ? "#22d3ee" : "#d97757") : accentColor)
+
+  // Local waits for a typed answer (an option was not enough): show the chat to type it in.
+  readonly property bool chatAsking: !!assistantSource.chat.asking
+  onChatAskingChanged: if (chatAsking && !(view === "workspace-expanded" && workspaceTab === "chat")) openWorkspace("chat")
 
   function openWorkspace(tab) {
     poked = true

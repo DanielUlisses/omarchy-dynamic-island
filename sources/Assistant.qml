@@ -36,7 +36,7 @@ Item {
   // tk-hub (daemon/src/hub/hubBridge.ts): whether it is set up and answering,
   // its counts, Today's first moves and its meetings.
   property var hub: ({ configured: false, url: "", online: false, lastOkAt: 0, error: "", counts: {}, block: null, moves: [], meetings: [] })
-  property var chat: ({ busy: false, messages: [], profileId: "", model: "", workspace: "island", error: "" })
+  property var chat: ({ busy: false, messages: [], profileId: "", model: "", workspace: "island", error: "", status: "", asking: "", local: { available: false } })
 
   // Transcribed meetings, newest first (daemon: meetings.list).
   property var meetings: []
