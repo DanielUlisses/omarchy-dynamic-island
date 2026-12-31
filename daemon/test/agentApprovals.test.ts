@@ -22,7 +22,6 @@ async function setup(name: string, entry: Record<string, unknown>) {
     store, agentApprovals: () => agentApprovals(entry), reportToHerdr: false,
     accounts: Object.assign(new EventEmitter(), { snapshot: () => ({}), secretaryPath: () => dir }),
     chat: Object.assign(new EventEmitter(), { snapshot: () => ({}) }),
-    herdr: { available: false }, hub: { configured: false, snapshot: () => ({}) },
   } as never);
   servers.push(server);
   assert.ok(await server.listen());

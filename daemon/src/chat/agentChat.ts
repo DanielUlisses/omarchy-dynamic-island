@@ -23,12 +23,14 @@ import os from "node:os";
 import path from "node:path";
 import { canonicalConfigDir, type AccountManager, type Profile } from "../accounts/accountManager.js";
 import type { HerdrBridge } from "../herdr/herdrBridge.js";
-import type { HubBridge } from "../hub/hubBridge.js";
 import type { PiBridge, PiHandlers } from "../pi/piBridge.js";
 import type { Verdict } from "../pi/verdict.js";
 import { asObject, asString, type Decision } from "../protocol.js";
 import type { SessionStore } from "../store/sessionStore.js";
 import { jsonSchema, parseArgs, TOOLS, toolByName, type ToolContext } from "./tools.js";
+
+/** What Hub mode asks. Nothing provides it since the island let go of tk-hub, so the mode is never offered. */
+interface HubAsk { configured: boolean; ask(question: string, followUp: number | null, abort?: AbortSignal): Promise<{ id: number | null; answer: string; error: string }> }
 
 /** Island (its own tools), Secretary (the secretary repo), Hub (questions for tk-hub), Local (pi, offline). */
 export type Workspace = "island" | "secretary" | "hub" | "local";
@@ -114,7 +116,7 @@ export class AgentChat extends EventEmitter {
   private status = "";
   private asking: { question: string; answer: (text: string | null) => void } | null = null;
 
-  constructor(private readonly ctx: ToolContext & { accounts: AccountManager; store: SessionStore; herdr: HerdrBridge; hub?: HubBridge; pi?: PiBridge }) {
+  constructor(private readonly ctx: ToolContext & { accounts: AccountManager; store: SessionStore; herdr: HerdrBridge; hub?: HubAsk; pi?: PiBridge }) {
     super();
     this.workspace = ctx.accounts.chatDefaults().workspace;
   }

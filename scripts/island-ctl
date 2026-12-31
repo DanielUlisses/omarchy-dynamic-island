@@ -8,7 +8,7 @@
 #   island-ctl agents | plans | meetings | settings   open/close the workspace on that tab
 #   island-ctl approve | always | deny
 #                                   answer the oldest waiting permission request
-#   island-ctl jump                 focus the herdr pane of the agent that needs you
+#   island-ctl jump                 open Home on the agent that needs you
 #   island-ctl pin                  keep the open workspace from closing
 #   island-ctl capture              grab a screen region into Island Chat
 #   island-ctl attach FILE          attach a file to Island Chat

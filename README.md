@@ -25,7 +25,6 @@ backlight, and `gpu-screen-recorder` for recording.
 | Stopwatch | The running time. It keeps going across restarts |
 | Next meeting | 15 minutes before an event: the title scrolling past and a countdown, then a "Starting now" message. Once it starts it turns red and takes the pill (music moves to the bubble), and joining the call from the island pauses the music |
 | Script activities | Any script can put a live activity in the island: glyph, progress ring, value, title |
-| Coding agents | [herdr](https://herdr.dev) agents here and on your saved SSH machines: the most urgent one's task and state ("needs you", "done", "working"), a toast when one needs you or finishes, and a click to land on it |
 | Bluetooth devices | Headphones, speakers, keyboards, mice, controllers: the device's name and battery when it connects, and a message when it disconnects |
 | Two at once | The second activity splits off into its own bubble. Click the bubble to open that one |
 | Play on | The speaker button in the player lists every audio output (speakers, headphones, Bluetooth, HDMI) to switch to |
@@ -90,8 +89,7 @@ Omarchy's own quick feedback toasts ("Theme changed" and similar) show as
 banners but don't pile up in the inbox.
 
 Chrome's notifications from the sites in `quietOrigins` (`claude.ai` by
-default) skip the banner and go straight to the inbox: with tk-hub set up the
-island already says what the agents are doing.
+default) skip the banner and go straight to the inbox.
 
 To go back to Omarchy's notifications, set `"notifications": false` in the
 island's settings. Disabling or removing the plugin also hands
@@ -153,7 +151,7 @@ apply as soon as you save the file.
 | `textFont` | `"iA Writer Quattro V"` | Font for words; `"theme"` uses your theme font everywhere |
 | `glow` | `false` | Soft light behind the island in the music's color |
 | `calendars` | `[]` | iCalendar links or files for the next-meeting activity, e.g. `["https://…/basic.ics", "~/cal.ics"]` |
-| `calendarLeadMinutes` | `15` | How early a meeting takes the pill; from two hours out it takes the side bubble over the agents |
+| `calendarLeadMinutes` | `15` | How early a meeting takes the pill; from two hours out it takes the side bubble |
 | `meetingFlash` | `true` | When a meeting starts, a red glow flashes around the edges of every monitor (and the "Starting now" toast turns red and stays 20s), so you see it while looking at another screen. Try it with `omarchy-shell dynamic-island flash red 3` |
 | `meetingFlashWarnMinutes` | `1` | A single amber flash this many minutes before a meeting starts; `0` turns the warning off |
 | `meetingFlashColor`, `meetingFlashWarnColor`, `meetingFlashCount` | `#ff3030`, `#ffb020`, `3` | The start and warning colors (a hex value or `red`/`warning`/`accent`), and how many times the start flash blinks |
@@ -168,11 +166,6 @@ apply as soon as you save the file.
 | `markdownEditor` | `"typora"` | What opens a meeting's summary and transcript (falls back to `xdg-open` when it isn't installed) |
 | `meetingsDir` | `~/.local/share/omarchy-dynamic-island/meetings` | Where those files go |
 | `bluetooth`, `camera`, `calendar` | `true` | Turn those activities off |
-| `herdr` | `"auto"` | Ask herdr for its agents (see below): `"auto"` does it only while `hubUrl` is empty, `true` always, `false` never |
-| `herdrToasts` | `true` | Toast when an agent needs you or finishes |
-| `herdrInterval` | `5` | Seconds between asks to every herdr machine |
-| `hubUrl` | `""` | Your [tk-hub](#tk-hub), e.g. `"https://tk-hub.example.ts.net"`; empty for none |
-| `hubInterval` | `10` | Seconds between asks to the hub |
 | `notifications` | `true` | Show notifications in the island (replaces Omarchy's notification popups) |
 | `inbox` | `true` | Show the bell for notifications waiting in the inbox |
 | `quietOrigins` | `["claude.ai"]` | Sites whose Chrome notifications go straight to the inbox, with no banner |
@@ -278,116 +271,6 @@ provider, the profile picked in the settings, the calendar's default
 launcher, `browserCommand`, then `xdg-open`. Named launchers also appear in
 the settings' profile list.
 
-## Coding agents (herdr)
-
-If [herdr](https://herdr.dev) is installed, the island follows the coding
-agents it runs: the ones on this machine and the ones on every SSH machine
-saved with `herdr machine add`. Only the live ones show up:
-
-| State | Means | Looks like |
-|---|---|---|
-| **needs you** | herdr saw an approval or a question on screen | red |
-| **done** | finished, and you have not looked at it yet | green |
-| working | busy | accent, the robot breathes |
-
-Idle agents ("ready") are not shown, so with nothing going on the island
-stays quiet. When an agent starts waiting on you or finishes, a toast says
-which one and where (machine · repo). Agents never take the pill: they
-ride in the bubble beside whatever it shows (the resting ticker with your next
-meeting, the calendar, a timer), and only when nothing else wants the bubble. Click the bubble to open Home. Click the toast, or press Go on a herdr row in Home, to land on that agent, the way the herdr bar widget does: its pane is
-focused on the machine running it (which also clears its "done"), then the
-window attached to that machine comes up (`herdr --remote <ssh target>`, or
-plain `herdr` for this machine). With no such window, one is opened in foot
-with the widget's app id, so the two share windows.
-
-A `herdr://[user@]box[/workspace:pane]` link does the same from a web page:
-tk-hub's **Herdr** button on a session is one. `./install-hooks.sh` installs
-`herdr-open` and registers it for the scheme (`x-scheme-handler/herdr`); the
-box is one tailnet name with no dot, and the browser asks once before it
-opens the link.
-
-Since the devboxes moved from herdr to their tmux runner (`devbox-run`), the
-hub's **Terminal** button on a coordinator, a thread or a chat is a
-`devbox://box/session` link. `devbox-open`, registered the same way
-(`x-scheme-handler/devbox`), opens a foot window running
-`ssh -t <box> devbox-run attach <session>`; `Ctrl-b d` detaches and the
-session goes on.
-
-The island asks every enabled machine at once every `herdrInterval` seconds
-(`herdr --machine <id> agent list`). A machine that doesn't answer keeps what
-it last reported. The local server is only asked while it is running, so the
-island never starts one.
-
-## tk-hub
-
-With `hubUrl` set, the devbox agents come from tk-hub instead of herdr: the
-daemon asks `GET {hubUrl}/api/desktop` every `hubInterval` seconds and the
-hub's agents fill the same rows, bubble and toasts herdr's did (herdr polling
-goes off unless `herdr` is `true`; island-hook's local sessions stay). The
-request carries a `desktop` token, read from
-`~/.config/omarchy-dynamic-island/hub-token`, which must be `0600`; it never
-goes in shell.json.
-
-```bash
-# on the hub box
-hub-server token add desktop --kind desktop
-# here, with the token it printed
-install -m 600 /dev/null ~/.config/omarchy-dynamic-island/hub-token
-printf '%s' '<token>' > ~/.config/omarchy-dynamic-island/hub-token
-```
-
-then `"hubUrl": "https://<your hub>"` in the island's shell.json entry (and
-`"herdr": "auto"` if an older island wrote `true` there). When the hub doesn't
-answer, the island keeps the last list and Home shows a grey dot and
-"hub offline · N min".
-
-A hub agent toasts when it needs you, with the agent's question and its
-options when it is at a dialog, and when it reaches a hub milestone (review,
-your gate, a PR); going quiet between turns is not news. Clicking the toast,
-a hub row's **Hub** button or **Open in hub** in Home opens that ticket's page
-in the hub's Chrome app window (`omarchy-launch-webapp`, as SUPER+SHIFT+H
-does).
-
-When the hub can answer a devbox agent's dialog (it gives the row an
-`answer` route), the toast says "click to answer" and opens Home on that
-agent: its question with one button per option (Allow, Always, Deny, or the
-question's own choices; keys **1**-**4** too). The island sends the option's
-index and the question it showed; the hub refuses if the dialog on screen has
-changed since. A dialog the hub can't answer shows its options as text, with
-**Open in hub**.
-
-The resting ticker also flips to the hub's day: the block you are in (one
-client's stretch of the Day screen) and its next move, as `bss · 3 left ·
-Review #10…`. Click the island while it shows it to open the move's card: the
-block (`bss block 1 of 3 · 25m of 1h · next lanvera in 40m`), what the move is
-and why, its action (Start, Done, ...), **Later** to set it aside, and **Open**
-for its page in the hub. The action and Later call only
-the routes the hub gave for that move.
-
-Island Chat gets a **Hub** mode beside Island and Secretary (the chip, or
-**Ctrl+A** to cycle): a question goes to the hub's `POST /api/ask` and its
-answer shows in the chat, each one following the last until **New**. `#07`
-(or `board#07`), a board's name or a hub page's name (Day, Live board,
-Projects, ...) opens that page in the hub instead. A project name the hub's
-meetings mention opens Projects, since the island doesn't know the hub's
-project ids.
-
-The calendar stays on the island's own iCalendar links; the hub's meetings
-are matched to them by UID and start. A call the hub wants captured shows a
-red ◉ beside the next-meeting pill. Capture runs after the call (voxtype's
-transcript is only written once it ends): when the recording of such a call
-stops and the transcript is saved, a **Capture to hub** toast appears (click
-it, or **◉ Capture to hub** in the opened resting island, or
-`omarchy-shell dynamic-island captureToHub`). It opens Island Chat in
-Secretary mode and asks the secretary to run its `call-capture` skill with
-the hub meeting's id and the transcript's path.
-
-```bash
-omarchy-shell dynamic-island agents          # the live agents, as JSON
-omarchy-shell dynamic-island openAgents      # open the list
-omarchy-shell dynamic-island demo agents     # preview: agents, agent-done
-```
-
 ## Assistant: approvals, diffs, plans and chat
 
 With the island's daemon running, the island becomes a small personal
@@ -402,10 +285,10 @@ herdr.
 | Piece | What it does |
 |---|---|
 | Approval card | When Island Chat needs your OK (its own tools, Secretary, Local), the island opens by itself with the command or file, and **Allow**, **Always** (adds Claude's suggested rule), **Deny** and **Pane** (jump to its herdr pane). Questions (`AskUserQuestion`) show their options, one step at a time. With `agentApprovals` on, local Claude Code sessions ask here too; answering in the terminal instead works, and the card goes away |
-| Home | One agent at a time (‹ › pages through them, the one that needs you first): its avatar, what it did this turn step by step (Read ✓, Edit ✓, Bash …, Done), the file it is changing shown like an editor tab, and the last command with the tail of its output (PASS/FAIL). Every session's diffs are kept (the last 50 per session, up to 4,000 lines each) |. Two lists: **local** (sessions reporting through the hooks) and **herdr** (everything herdr publishes, on every machine, under Blocked, Done, Working and Idle, each with a **Go** button). Home takes the keyboard when it opens: **Ctrl+H** switches the list, **Ctrl+A** (or a click on the avatar) the next agent, **Ctrl+Shift+A** the previous one, **Ctrl+O** opens the selected one in herdr, ← → page
+| Home | One agent at a time (‹ › pages through them, the one that needs you first): its avatar, what it did this turn step by step (Read ✓, Edit ✓, Bash …, Done), the file it is changing shown like an editor tab, and the last command with the tail of its output (PASS/FAIL). Every session's diffs are kept (the last 50 per session, up to 4,000 lines each). It shows the Claude Code sessions on this machine that report through the hooks. Home takes the keyboard when it opens: **Ctrl+A** (or a click on the avatar) the next agent, **Ctrl+Shift+A** the previous one, ← → page
 | Plans | Every account's 5-hour and weekly usage, when each resets ("Resets in 1h 42m"), how many sessions use it, **Default** (new shells use it) and **herdr** (open a tab signed in to it). The pill is green below 50 %, orange to 80 % and red above |
 | Meetings | Everything you transcribed, grouped by meeting title, newest first. Per meeting: open the summary or transcript, **Ask** (attaches the transcript to Chat), **To-dos** (asks the agent for decisions, action items and open questions) and delete (press twice). Opens with `SUPER + ALT + M` (`island-ctl meetings`) |
-| Chat | Chat with Claude (any of your logins or an API key) or a local Ollama model from the island (tool-capable models such as Qwen3 get the same tools as Claude). It opens on a third of the screen; Enter sends, Shift+Enter starts a new line. Pick the model in the header. Hover a message and press 󰆏 to copy its text. `SUPER + A` opens a fresh chat on the defaults (Secretary, `chatModel`, the default account) with the cursor in the box; **Ctrl+A** switches Island/Secretary/Hub/Local, **Ctrl+M** the model, **Ctrl+S** the account and **Ctrl+N** starts a new chat. Secretary runs like its `start.sh`: its `secretary.env` 1Password references are resolved once (one prompt, kept until the daemon restarts) and it has the Chrome tools Drop files on the island or press 󰹑 to capture a region with grim and slurp. The chat can list your agents, read a pane, see a session's diffs, read your transcribed meetings, and, after you allow it on the approval card, type into a pane, open a new herdr pane or apply a patch |
+| Chat | Chat with Claude (any of your logins or an API key) or a local Ollama model from the island (tool-capable models such as Qwen3 get the same tools as Claude). It opens on a third of the screen; Enter sends, Shift+Enter starts a new line. Pick the model in the header. Hover a message and press 󰆏 to copy its text. `SUPER + A` opens a fresh chat on the defaults (Secretary, `chatModel`, the default account) with the cursor in the box; **Ctrl+A** switches Island/Secretary/Local, **Ctrl+M** the model, **Ctrl+S** the account and **Ctrl+N** starts a new chat. Secretary runs like its `start.sh`: its `secretary.env` 1Password references are resolved once (one prompt, kept until the daemon restarts) and it has the Chrome tools Drop files on the island or press 󰹑 to capture a region with grim and slurp. The chat can list your agents, read a pane, see a session's diffs, read your transcribed meetings, and, after you allow it on the approval card, type into a pane, open a new herdr pane or apply a patch |
 
 Set it up once from a checkout:
 
@@ -447,7 +330,7 @@ again, and Island Chat takes the key.
 | `island-ctl transcribe` | Start or stop transcribing the meeting that is on now (not bound by default) |
 | `SUPER + ALT + Y` | Allow the waiting request |
 | `SUPER + ALT + N` | Deny the waiting request |
-| `SUPER + ALT + J` | Jump to the agent that needs you |
+| `SUPER + ALT + J` | Open Home on the agent that needs you |
 | `SUPER + ALT + P` | Pin the workspace open |
 
 ```bash
@@ -538,8 +421,7 @@ model to pick and it works without a network.
 - pi starts with the first question and keeps the conversation until **New**.
   It reads text files you attach, not pictures.
 
-`~/.config/omarchy-dynamic-island/daemon.json` (optional): `herdrInterval`
-(seconds, default 4) and `reportToHerdr` (default `true`: a waiting approval
+`~/.config/omarchy-dynamic-island/daemon.json` (optional): `reportToHerdr` (default `true`: a waiting approval
 also shows as "blocked" in herdr's sidebar).
 
 ## MacBook notch
@@ -571,7 +453,7 @@ omarchy-shell dynamic-island demo media    # preview: media paused split recordi
                                            # notification-actions inbox
                                            # track toast expanded idle-expanded timer stopwatch
                                            # activity calendar camera device outputs
-                                           # agents agent-done off
+                                           # off
 ```
 
 Timers, the stopwatch, and live activities for your own scripts:

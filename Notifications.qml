@@ -77,7 +77,7 @@ Item {
     if (inbox.length !== before) saveInbox()
 
     // Quiet sites (claude.ai by default): Chrome's notification goes to the
-    // inbox with no banner; the hub already says what the agents do.
+    // inbox with no banner.
     if (isQuiet(entry, n)) { addToInbox(entry); return }
 
     if (doNotDisturb && !bypassesDnd(entry)) {

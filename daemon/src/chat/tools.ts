@@ -150,14 +150,14 @@ export const TOOLS: IslandTool[] = [
   },
   {
     name: "herdr_list_sessions",
-    description: "List every coding agent the island knows: herdr panes on every machine merged with Claude Code hook sessions. " +
-      "Each row has its key, machine, pane, agent, status (blocked = waiting on the user, done = finished and unseen, working, idle), " +
+    description: "List the coding agents on this machine that report to the island (Claude Code sessions with its hooks). " +
+      "Each row has its key, herdr pane (empty outside herdr), agent, status (blocked = waiting on the user, done = finished and unseen, working, idle), " +
       "title, project, the last tool it ran, its +added -removed line counts and its hook session id.",
     shape: {},
     readOnly: true,
     async run(_a, ctx) {
       const rows = ctx.store.merged().map((r) => ({
-        key: r.key, machine: r.machine || "local", pane: r.pane, agent: r.agent, status: r.status, title: r.title,
+        key: r.key, pane: r.pane, agent: r.agent, status: r.status, title: r.title,
         project: r.project, lastTool: r.lastTool, added: r.added, removed: r.removed, session: r.hookSession,
       }));
       const approvals = ctx.store.approvals().map((a) => ({ id: a.id, session: a.sessionId, tool: a.tool, summary: a.summary }));

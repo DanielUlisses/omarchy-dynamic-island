@@ -722,26 +722,14 @@ Item {
   Calendar { id: calendarSource; island: root }
   ScreenFlash { id: screenFlash; thickness: root.s(140) }
   Activities { id: activitySource; island: root }
-  Herdr { id: herdrSource; island: root }
   Assistant { id: assistantSource; island: root }
   Transcription { id: transcriptionSource; island: root }
 
   readonly property var clocks: clockSource
   readonly property var calendar: calendarSource
   readonly property var activity: activitySource.current
-  readonly property var agents: herdrSource
   readonly property var assistant: assistantSource
   readonly property var transcription: transcriptionSource
-
-  // Land on a herdr agent (a row in the list, or the agent a toast is about).
-  function openAgent(agent) {
-    herdrSource.open(agent)
-    hud = null
-    collapse()
-  }
-
-  // The list closes by itself once nothing in it is live any more.
-  readonly property int liveAgents: herdrSource.live.length
 
   function endActivity(id) { activitySource.end(id, "") }
 
@@ -817,23 +805,13 @@ Item {
     }
   }
 
-  // A merged agent row's key -> land on it through herdr (local or remote).
-  function openAgentByKey(key) {
-    var a = herdrSource.find(key)
-    if (a) { openAgent(a); return true }
-    return false
-  }
-
-  // The waiting approval's pane, else the most urgent agent herdr knows.
+  // The waiting approval's herdr pane, else Home, on the agent that needs you first.
   function jumpToAgent() {
     var ap = assistantSource.approval
-    if (ap && ap.herdrPane && openAgentByKey("local/" + ap.herdrPane)) return "ok"
-    var rows = assistantSource.agents
-    for (var i = 0; i < rows.length; i++)
-      if ((rows[i].pane || rows[i].source === "hub") && (rows[i].status === "blocked" || rows[i].status === "done" || rows[i].status === "working")
-          && openAgentByKey(rows[i].key)) return rows[i].key
-    if (herdrSource.first) { openAgent(herdrSource.first); return herdrSource.first.key }
-    return "no agent"
+    if (ap && ap.herdrPane) { assistantSource.focusApproval(ap.id); return "ok" }
+    if (assistantSource.agents.length === 0) return "no agent"
+    openWorkspace("agents")
+    return "ok"
   }
 
   function captureRegion() {
@@ -908,75 +886,6 @@ Item {
   // grab below is derived from it and can never get out of step with it.
   property bool calendarAdding: false
   readonly property bool calendarTyping: calendarAdding && view === "calendar-expanded"
-
-  // Home opened on one agent (a hub agent's dialog to answer).
-  property string homeKey: ""
-  function openHomeOn(key) {
-    hud = null
-    homeKey = ""
-    homeKey = key
-    openWorkspace("agents")
-  }
-
-  // ---- tk-hub's meetings: the ◉ capture mark and Capture to hub
-  function hubMeetingFor(ev) { return Model.hubMeetingFor(ev, assistantSource.hub.meetings) }
-
-  // A call the hub wants captured was recorded and its transcript saved:
-  // { meeting, transcript, at } until it is captured (or two hours pass).
-  property var pendingCapture: null
-  Connections {
-    target: transcriptionSource
-    function onCaptureReady(meeting, transcript) {
-      root.pendingCapture = { meeting: meeting, transcript: transcript, at: Date.now() }
-      root.edgeSweep++
-      root.showHud({ key: "capture", layout: "toast", title: "Capture to hub", icon: "◉", color: root.accentColor,
-                     body: (meeting.title || "The call") + " · click to send it to the secretary", capture: true, duration: 20000 })
-    }
-  }
-
-  // Island Chat in Secretary mode runs the secretary's call-capture skill with
-  // the hub meeting's id and the transcript.
-  function captureToHub() {
-    var p = pendingCapture
-    if (!p || Date.now() - p.at > 2 * 3600000) { pendingCapture = null; return "nothing to capture" }
-    if (!assistantSource.connected || !assistantSource.secretary.present) {
-      showHud({ key: "capture", layout: "label", label: "Needs the secretary in Island Chat", icon: "󰀦", valueText: "", color: orangeColor, duration: 2600 })
-      return "no secretary"
-    }
-    if (assistantSource.chat.busy) {
-      showHud({ key: "capture", layout: "label", label: "Island Chat is busy", icon: "󰀦", valueText: "", color: orangeColor, duration: 2400 })
-      return "chat busy"
-    }
-    pendingCapture = null
-    assistantSource.chatReset()
-    assistantSource.chatConfigure({ workspace: "secretary" })
-    assistantSource.chatSend(Model.captureRequest(p.meeting, p.transcript), [])
-    openWorkspace("chat")
-    return "capturing"
-  }
-
-  // ---- tk-hub's next move, opened from the ticker (views/MoveCard.qml)
-  property bool moveOpen: false
-  // The move as it was when opened, so a poll can't swap it under the click.
-  property var openMove: null
-  // The Day screen's open block (client, clock, what's left, the block after it), or null.
-  readonly property var hubBlock: assistantSource.hub.block || null
-  readonly property var nextMove: assistantSource.hub.moves && assistantSource.hub.moves.length > 0 ? assistantSource.hub.moves[0] : null
-
-  function openMoveCard() {
-    if (!nextMove) return
-    hud = null
-    inboxOpen = false
-    outputsOpen = false
-    calendarOpen = false
-    openMove = nextMove
-    moveOpen = true
-    userExpanded = true
-    if (!hovered) {
-      collapseTimer.interval = 8000
-      collapseTimer.restart()
-    }
-  }
 
   function openCalendar() {
     hud = null
@@ -1181,8 +1090,6 @@ Item {
       items.push({ key: "event", text: "󰃭 " + Model.untilText(next.start, idleClock.date.getTime()), color: accentColor })
     var festivals = calendar.todayAllDay
     if (festivals.length > 0) items.push({ key: "festival", text: "✦ " + festivals[0], color: orangeColor })
-    // tk-hub's day: the open block and its next move; a click on it opens the move's card.
-    if (nextMove) items.push({ key: "move", text: "󰁔 " + Model.blockTicker(hubBlock, nextMove.title), color: accentColor })
     if (notifications.doNotDisturb) items.push({ key: "dnd", text: "󰂛 Silenced", color: orangeColor })
     // What the coding agents changed this session, from the hook relay.
     if (assistantSource.connected) {
@@ -1267,13 +1174,12 @@ Item {
   readonly property bool timerActivity: clockSource.timerActive
   readonly property bool stopwatchActivity: clockSource.stopwatchActive
   readonly property bool scriptActivity: activitySource.current !== null
-  // The next meeting takes the bubble from the agents two hours out, and the
+  // The next meeting takes the bubble two hours out, and the
   // pill only in the last `calendarLeadMinutes`.
   // A meeting being transcribed keeps the pill (and its stop button) until it
   // stops, even once its calendar slot has passed.
   readonly property bool calendarActivity: transcriptionSource.busy || setting("calendar", true) !== false
     && (calendarSource.soon || calendarSource.upcoming)
-  readonly property bool agentsActivity: herdrSource.live.length > 0
 
   readonly property var activityList: Model.activities({
     recording: recordingActivity,
@@ -1284,8 +1190,7 @@ Item {
     stopwatch: stopwatchActivity,
     activity: scriptActivity,
     calendar: calendarActivity,
-    calendarStarted: calendarActivity && (calendarSource.started || transcriptionSource.busy),
-    agents: agentsActivity
+    calendarStarted: calendarActivity && (calendarSource.started || transcriptionSource.busy)
   })
   readonly property var activitySlots: Model.slots(activityList, calendarSource.soon || transcriptionSource.busy ? [] : ["calendar"])
   readonly property string primary: activitySlots.primary
@@ -1304,7 +1209,6 @@ Item {
     inboxOpen: inboxOpen,
     outputsOpen: outputsOpen,
     calendarOpen: calendarOpen,
-    moveOpen: moveOpen,
     focus: openFocus,
     hasMedia: hasMedia,
     recording: recordingActivity,
@@ -1368,7 +1272,6 @@ Item {
     outputsOpen = false
     calendarOpen = false
     calendarAdding = false
-    moveOpen = false
     openFocus = ""
     collapseTimer.stop()
   }
@@ -1412,21 +1315,6 @@ Item {
     }
     // The approval card and the workspace answer through their own buttons.
     if (view === "approval" || view === "workspace-expanded") return
-    // Capture to hub: send the saved transcript to the secretary.
-    if (!userExpanded && view === "hud-toast" && hud && hud.capture) { hud = null; captureToHub(); return }
-    // A toast about one agent: clicking it lands on that agent.
-    if (!userExpanded && view === "hud-toast" && hud && hud.agentKey) {
-      // A devbox agent the island can answer: Home, on it, with its options.
-      var row = assistantSource.rowFor(hud.agentKey)
-      if (row && row.answerable) { openHomeOn(row.key); return }
-      var agent = herdrSource.find(hud.agentKey)
-      if (agent) { openAgent(agent); return }
-    }
-    // The ticker showing the hub's next move: open its card.
-    if (!userExpanded && (view === "idle" || view === "idle-hover") && idleItem && idleItem.key === "move" && nextMove) {
-      openMoveCard()
-      return
-    }
     // The bell owns the pill when nothing else is live: open the inbox.
     if (!userExpanded && primary === "inbox") {
       openInbox()
@@ -1496,7 +1384,6 @@ Item {
     if (kind === "off") {
       demo = null; hud = null; collapse(); recordingProbe.running = true; cameraProbe.running = true
       clocks.cancelTimer(); clocks.resetStopwatch(); activitySource.end("demo", ""); calendarSource.refresh()
-      herdrSource.stopDemo()
     } else if (kind === "media") {
       demo = { media: media }; mediaPosition = 71
     } else if (kind === "paused") {
@@ -1551,10 +1438,6 @@ Item {
       calendarSource.demo()
     } else if (kind === "calendar-view") {
       calendarSource.demo(); openCalendar()
-    } else if (kind === "agents") {
-      herdrSource.startDemo()
-    } else if (kind === "agent-done") {
-      herdrSource.demoFinish()
     } else if (kind === "camera") {
       demo = { camera: true }; cameraActive = true
     } else if (kind === "device") {
@@ -1630,13 +1513,12 @@ Item {
     function endActivity(id: string, message: string): string { return activitySource.end(id, message) }
     function activities(): string { return JSON.stringify(activitySource.list()) }
     function refreshCalendar(): string { calendarSource.refresh(); return "ok" }
-    // Live herdr agents, and Home (the agents page) opened.
-    function agents(): string { return JSON.stringify(herdrSource.live) }
+    // The local agents, and Home (the agents page) opened.
+    function agents(): string { return JSON.stringify(assistantSource.agents) }
     function openAgents(): string {
-      if (herdrSource.live.length === 0) return "no live agents"
+      if (assistantSource.agents.length === 0) return "no agents"
       root.openWorkspace("agents"); return "ok"
     }
-    function refreshAgents(): string { herdrSource.refresh(); return "ok" }
 
     // Assistant (scripts/island-ctl wraps these).
     // workspace agents | plans | chat | meetings | settings; toggles when it is already open there.
@@ -1684,8 +1566,6 @@ Item {
       root.transcription.toggle(title)
       return was ? "stopping" : "recording"
     }
-    // Send the last captured call's transcript to the secretary's call-capture.
-    function captureToHub(): string { return root.captureToHub() }
     function calendar(): string { root.openCalendar(); return "ok" }
     function toggleCalendar(): string {
       if (root.view === "calendar-expanded") { root.collapse(); return "closed" }
@@ -1712,13 +1592,6 @@ Item {
         stopwatch: root.clocks.stopwatchActive ? Math.round(root.clocks.stopwatchElapsed / 100) / 10 : null,
         activity: root.activity ? root.activity.id : null,
         nextEvent: root.calendar.next ? root.calendar.next.title : null,
-        agents: {
-          available: herdrSource.available,
-          total: herdrSource.agents.length,
-          blocked: herdrSource.blocked,
-          done: herdrSource.done,
-          working: herdrSource.working
-        },
         camera: root.cameraActive,
         outputs: root.audioOutputs.length,
         calendarTyping: root.calendarTyping,
@@ -2161,12 +2034,6 @@ Item {
           }
 
           ViewSlot {
-            active: root.showing("move-expanded")
-            width: root.s(root.slotSize("move-expanded").w); height: root.s(root.slotSize("move-expanded").h)
-            MoveCard { anchors.fill: parent; island: root }
-          }
-
-          ViewSlot {
             active: root.showing("idle-expanded")
             width: root.s(root.slotSize("idle-expanded").w); height: root.s(root.slotSize("idle-expanded").h)
             IdleExpanded { anchors.fill: parent; island: root }
@@ -2212,8 +2079,6 @@ Item {
           cursorShape: Qt.PointingHandCursor
           onClicked: {
             if (root.secondary === "inbox") { root.openInbox(); return }
-            // The agents bubble opens Home, with the keyboard.
-            if (root.secondary === "agents") { root.openWorkspace("agents"); return }
             root.openFocus = root.secondary
             root.expand()
           }

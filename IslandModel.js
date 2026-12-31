@@ -21,7 +21,6 @@ var sizes = {
   "recording-expanded": { w: 392, h: 76, r: 34 },
   "recording-media-expanded": { w: 404, h: 145, r: 40 },
   "idle-expanded": { w: 424, h: 150, r: 40 },
-  "move-expanded": { w: 424, h: 140, r: 40 },
   "notification":  { w: 404, h: 78, r: 34 },
   "inbox":         { w: 200, h: 32, r: 16 },
   "timer":         { w: 236, h: 32, r: 16 },
@@ -37,11 +36,8 @@ var sizes = {
 }
 
 // Compact activities in priority order. The first one present owns the pill;
-// the second one, if any, gets the detached bubble on the right. Agents rank
-// last and never own the pill: their toasts are the news, so they ride in the
-// bubble beside whatever the pill shows, the resting ticker included.
-var activityOrder = ["recording", "timer", "activity", "media", "stopwatch", "calendar", "mic", "inbox", "agents"]
-var bubbleOnly = ["agents"]
+// the second one, if any, gets the detached bubble on the right.
+var activityOrder = ["recording", "timer", "activity", "media", "stopwatch", "calendar", "mic", "inbox"]
 
 function activities(flags) {
   var out = []
@@ -58,10 +54,10 @@ function activities(flags) {
 }
 
 // -> { primary, secondary }: the pill's activity ("" for the resting pill)
-// and the bubble's. `extraBubbleOnly` adds kinds that may not own the pill
+// and the bubble's. `bubbleOnly` names kinds that may not own the pill
 // right now (a meeting still hours away).
-function slots(list, extraBubbleOnly) {
-  var only = bubbleOnly.concat(extraBubbleOnly || [])
+function slots(list, bubbleOnly) {
+  var only = bubbleOnly || []
   var primary = list.length > 0 && only.indexOf(list[0]) === -1 ? list[0] : ""
   var rest = primary ? list.slice(1) : list
   return { primary: primary, secondary: rest.length > 0 ? rest[0] : "" }
@@ -78,7 +74,6 @@ function viewFor(state) {
   if (state.userExpanded && state.inboxOpen) return "inbox-expanded"
   if (state.userExpanded && state.outputsOpen) return "outputs-expanded"
   if (state.userExpanded && state.calendarOpen) return "calendar-expanded"
-  if (state.userExpanded && state.moveOpen) return "move-expanded"
   if (state.userExpanded) {
     // Recording takes the top of an opened island so it can be stopped from
     // there; music, if any, rides along underneath.
@@ -791,129 +786,6 @@ function holidayUrl(code) {
   return h ? "https://calendar.google.com/calendar/ical/en." + h.id + "%23holiday%40group.v.calendar.google.com/public/basic.ics" : ""
 }
 
-// ---------------------------------------------------------------- herdr
-// Agents running under herdr (https://herdr.dev), on this machine and on
-// every saved SSH machine. The poll prints one section per machine:
-//
-//   @@HERDR <machine id, or "local"> <ssh target, or "-"> <session> <label>
-//   <the JSON of `herdr [--machine <id>] agent list`>
-//
-// The target and session are what a window attached to that machine runs
-// (`herdr --remote <target> [--session <name>]`), which is how a click finds
-// that window or opens one.
-//
-// A section whose JSON is missing or unreadable means that machine did not
-// answer this time.
-
-// Herdr's states worth showing, most urgent first. `idle` (ready, already
-// seen) and `unknown` are not news.
-var agentRank = { blocked: 0, done: 1, working: 2 }
-
-function baseName(path) {
-  var p = String(path || "").replace(/\/+$/, "")
-  return p.substring(p.lastIndexOf("/") + 1)
-}
-
-// -> { agents: [...], failed: [machine ids that did not answer] }
-function herdrParse(text) {
-  var agents = [], failed = []
-  var sections = String(text || "").split(/^@@HERDR /m)
-  for (var i = 1; i < sections.length; i++) {
-    var body = sections[i]
-    var nl = body.indexOf("\n")
-    var head = nl < 0 ? body : body.substring(0, nl)
-    var json = nl < 0 ? "" : body.substring(nl + 1).trim()
-    var words = head.trim().split(" ")
-    var id = words[0] || ""
-    var machine = id === "local" ? "" : id
-    var target = words[1] && words[1] !== "-" ? words[1] : ""
-    var session = words[2] || "default"
-    var label = words.slice(3).join(" ").trim()
-    var list = null
-    try {
-      var parsed = JSON.parse(json)
-      list = parsed && parsed.result && Array.isArray(parsed.result.agents) ? parsed.result.agents : null
-    } catch (e) {}
-    if (!list) { failed.push(machine); continue }
-    for (var j = 0; j < list.length; j++) {
-      var a = list[j] || {}
-      var pane = String(a.pane_id || "")
-      if (!pane) continue
-      agents.push({
-        key: (machine || "local") + "/" + pane,
-        machine: machine,
-        target: target,
-        session: session,
-        label: label,
-        pane: pane,
-        agent: String(a.agent || ""),
-        status: String(a.agent_status || "unknown"),
-        title: plainText(a.terminal_title_stripped || a.terminal_title || ""),
-        // A herdr worktree is "<repo>--<branch>"; the title already says
-        // which task it is, so the place is the repo.
-        project: baseName(a.foreground_cwd || a.cwd).split("--")[0]
-      })
-    }
-  }
-  return { agents: agents, failed: failed }
-}
-
-// The agents worth showing: waiting on you, then finished unseen, then busy.
-function herdrLive(agents) {
-  return (agents || []).filter(function(a) { return agentRank[a.status] !== undefined })
-    .sort(function(a, b) {
-      return agentRank[a.status] - agentRank[b.status]
-        || String(a.label).localeCompare(String(b.label)) || String(a.pane).localeCompare(String(b.pane))
-    })
-}
-
-// What changed since the last poll that deserves a toast. `prev` maps agent
-// key -> last status; `primed` is false on the very first poll, which only
-// learns what is already there. -> [{ agent, kind: "blocked" | "done" }]
-function herdrChanges(prev, agents, primed) {
-  var out = []
-  if (!primed) return out
-  for (var i = 0; i < agents.length; i++) {
-    var a = agents[i]
-    var was = prev[a.key]
-    if (was === a.status) continue
-    if (a.status === "blocked") out.push({ agent: a, kind: "blocked" })
-    // A hub agent is done only at a hub milestone (review, the human gate, a
-    // PR): the hub says `done`. Going quiet between turns is not news.
-    else if (a.source === "hub") { if (a.status === "done") out.push({ agent: a, kind: "done" }) }
-    // Finished: `done` if nobody was looking, `idle` if its pane was in view.
-    else if (was === "working" && (a.status === "done" || a.status === "idle")) out.push({ agent: a, kind: "done" })
-    else if (was === "blocked" && a.status === "done") out.push({ agent: a, kind: "done" })
-  }
-  return out
-}
-
-// "bss · helm-charts", or just the project for an agent on this machine.
-function agentPlace(a) {
-  return [a.label, a.project].filter(function(p) { return p }).join(" · ")
-}
-
-// What to call an agent in one line: its task, unless the terminal title
-// is only the agent's own name ("Claude Code"), then where it runs.
-function agentTitle(a) {
-  var t = String(a.title || "").trim()
-  if (!t || t.toLowerCase() === String(a.agent || "").toLowerCase()
-      || /^(claude( code)?|codex|opencode|gemini( cli)?|amp|pi|cursor( agent)?)$/i.test(t))
-    return agentPlace(a) || t || a.agent || a.pane
-  return t
-}
-
-// A hub agent's dialog in a few lines: the question, then its options.
-function hubDialogText(dialog) {
-  if (!dialog) return ""
-  var lines = []
-  if (dialog.question) lines.push(dialog.question)
-  else if (dialog.text) lines.push(String(dialog.text).split("\n").slice(-3).join(" ").trim())
-  var options = dialog.options || []
-  for (var i = 0; i < options.length; i++) lines.push((i + 1) + ". " + options[i])
-  return lines.join("\n")
-}
-
 // tk-hub's pages, as its navbar names them (hub-web's command.ts PAGES).
 var hubPages = [
   { page: "today", names: ["day", "today", "home"] }, { page: "threads", names: ["chat", "threads"] },
@@ -954,45 +826,6 @@ function hubJump(text, agents, meetings, hubUrl) {
   var projects = (meetings || []).map(function(x) { return String(x.project || "").toLowerCase() })
   if (projects.indexOf(t) !== -1) return { url: base + "/#/projects", label: "projects" }
   return null
-}
-
-// The hub's meeting for a calendar event: the same ICS UID and the same start
-// (a recurring series shares its UID, so the start picks the instance).
-function hubMeetingFor(ev, meetings) {
-  if (!ev || !ev.uid) return null
-  var list = meetings || []
-  for (var i = 0; i < list.length; i++)
-    if (list[i].uid === ev.uid && Math.abs(Number(list[i].start) - Number(ev.start)) < 60000) return list[i]
-  return null
-}
-
-// What Island Chat's Secretary is asked to run after a captured call.
-function captureRequest(meeting, transcript) {
-  return "Run the call-capture skill for tk-hub meeting " + meeting.id
-    + (meeting.title ? " (\"" + meeting.title + "\")" : "")
-    + ". The transcript is at " + transcript + "."
-}
-
-// A hub page the island may open: only on the configured hub.
-function hubLink(url, hubUrl) {
-  var u = String(url || ""), base = String(hubUrl || "").replace(/\/+$/, "")
-  if (!base || !/^https?:\/\//.test(base)) return ""
-  return u === base || u.indexOf(base + "/") === 0 ? u : ""
-}
-
-function agentStateText(status) {
-  return status === "blocked" ? "needs you" : (status === "done" ? "done" : (status === "working" ? "working" : "ready"))
-}
-
-// "1 needs you · 2 working"
-function agentsSummary(agents) {
-  var counts = { blocked: 0, done: 0, working: 0 }
-  for (var i = 0; i < agents.length; i++) if (counts[agents[i].status] !== undefined) counts[agents[i].status]++
-  var parts = []
-  if (counts.blocked) parts.push(counts.blocked + " needs you")
-  if (counts.done) parts.push(counts.done + " done")
-  if (counts.working) parts.push(counts.working + " working")
-  return parts.join(" · ")
 }
 
 // "in 12m", "in 1h 5m", "now"
@@ -1327,11 +1160,6 @@ var defaultSettings = {
   bluetooth: true,
   camera: true,
   calendar: true,
-  herdr: "auto",
-  herdrToasts: true,
-  herdrInterval: 5,
-  hubUrl: "",
-  hubInterval: 10,
   notifications: true,
   inbox: true,
   quietOrigins: ["claude.ai"],
@@ -1484,30 +1312,4 @@ function highlightLine(text, c) {
   out += plain(code.substring(last))
   if (rest) out += paint(c.comment, rest)
   return out
-}
-
-// "25m", "1h", "1h30" — a block's minutes as the hub's Day screen writes them.
-function minutesText(min) {
-  var m = Math.max(0, Math.round(Number(min) || 0))
-  if (m < 60) return m + "m"
-  return Math.floor(m / 60) + "h" + (m % 60 ? (m % 60 < 10 ? "0" : "") + (m % 60) : "")
-}
-
-// The resting ticker's tk-hub item: "bss · 3 left · Review #10…", or the move alone without a block.
-function blockTicker(block, title) {
-  var t = String(title || "")
-  if (!block) return t.length > 28 ? t.slice(0, 27) + "…" : t
-  var head = block.client + " · " + block.left + " left · "
-  var room = Math.max(12, 40 - head.length)
-  return head + (t.length > room ? t.slice(0, room - 1) + "…" : t)
-}
-
-// The move card's first line: "bss block 1 of 3 · 25m of 1h · next lanvera in 40m",
-// or "Next move · <client>" when the hub sent no block.
-function blockLine(block, move, now) {
-  if (!block) return ["Next move", move && move.client].filter(function(x) { return x }).join("  ·  ")
-  var parts = [block.client + " block " + block.position + " of " + block.of,
-               minutesText(block.workedMin) + " of " + minutesText(block.plannedMin)]
-  if (block.next) parts.push("next " + block.next.client + (block.next.start > now ? " " + untilText(block.next.start, now) : ""))
-  return parts.join("  ·  ")
 }

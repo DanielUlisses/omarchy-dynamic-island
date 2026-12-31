@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { permissionReply } from "../src/cli/hookReply.js";
-import { parsePoll } from "../src/herdr/herdrBridge.js";
 import { parseDecision } from "../src/server.js";
 import { answersFit, SessionStore } from "../src/store/sessionStore.js";
 
@@ -27,23 +26,12 @@ test("question answers go back as the same input plus answers, and must fit", ()
   assert.equal(parseDecision("maybe"), null);
 });
 
-test("herdr poll output parses into agents; a silent machine is reported", () => {
-  const out = "@@HERDR local - default\n" + JSON.stringify({ result: { agents: [{ pane_id: "w1:p2", agent: "claude", agent_status: "blocked", cwd: "/x/repo--feature", terminal_title: "Fix <b>it</b>" }] } }) +
-    "\n@@HERDR bss ssh://me@bss default bss\nnot json\n";
-  const r = parsePoll(out);
-  assert.equal(r.agents.length, 1);
-  assert.equal(r.agents[0].key, "local/w1:p2");
-  assert.equal(r.agents[0].project, "repo");
-  assert.equal(r.agents[0].title, "Fix it");
-  assert.deepEqual(r.failed, ["bss"]);
-});
-
-test("hook sessions merge into their herdr pane and a pending approval wins", async () => {
+test("a session is a row with its diff counts, and a pending approval wins", async () => {
   const store = new SessionStore();
-  store.setHerdr([{ key: "local/w1:p2", machine: "", target: "", session: "default", label: "", pane: "w1:p2", agent: "claude", status: "working", title: "t", project: "repo", cwd: "/x/repo" }]);
   store.ingest({ hook_event_name: "PostToolUse", session_id: "s1", cwd: "/x/repo", tool_name: "Edit", tool_input: { file_path: "/x/repo/a.ts", old_string: "a", new_string: "b\nc" }, island: { agent: "claude", herdrPane: "w1:p2" } });
   let m = store.merged();
   assert.equal(m.length, 1);
+  assert.equal(m[0].pane, "w1:p2");
   assert.equal(m[0].added, 2);
   assert.equal(m[0].removed, 1);
   const { id, decision } = store.requestApproval({ source: "hook", sessionId: "s1", agent: "claude", project: "repo", herdrPane: "w1:p2", tool: "Bash", input: { command: "rm -rf build" } });

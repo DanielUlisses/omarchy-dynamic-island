@@ -1,30 +1,8 @@
-// herdr (https://herdr.dev): the terminal multiplexer the coding agents run
-// in. The bridge asks every herdr machine for its agents every few seconds
-// (herdr pushes events only per pane and per server, so polling every machine
-// at once is cheaper than a subscription each), and wraps the CLI calls the
-// island and Island Chat need: report an agent's state, read a pane, type
-// into it, open a new tab.
-//
-// Agents come out in the same shape as IslandModel.herdrParse, so the
-// island's Herdr.qml can take them as they are.
+// herdr (https://herdr.dev): the terminal multiplexer coding agents can run
+// in. Wraps the CLI calls the island and Island Chat need: report an agent's
+// state, focus or read a pane, type into it, open a new tab.
 
 import { execFile } from "node:child_process";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-export interface HerdrAgent {
-  key: string;
-  machine: string;
-  target: string;
-  session: string;
-  label: string;
-  pane: string;
-  agent: string;
-  status: string;
-  title: string;
-  project: string;
-  cwd: string;
-}
 
 const PANE_RE = /^[A-Za-z0-9_-]{1,32}:[A-Za-z0-9_-]{1,32}$/;
 const MACHINE_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -32,132 +10,26 @@ const MACHINE_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const validPane = (p: string): boolean => PANE_RE.test(p);
 export const validMachine = (m: string): boolean => m === "" || MACHINE_RE.test(m);
 
-function plainText(value: unknown): string {
-  return String(value ?? "")
-    .replace(/<br\s*\/?>/gi, " ")
-    .replace(/<[^>]*>/g, "")
-    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"")
-    .replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function baseName(p: unknown): string {
-  const s = String(p ?? "").replace(/\/+$/, "");
-  return s.substring(s.lastIndexOf("/") + 1);
-}
-
-/** The poll script's output -> agents, and the machines that did not answer. */
-export function parsePoll(text: string): { agents: HerdrAgent[]; failed: string[]; missing: boolean } {
-  if (text.startsWith("@@NOHERDR")) return { agents: [], failed: [], missing: true };
-  const agents: HerdrAgent[] = [];
-  const failed: string[] = [];
-  const sections = text.split(/^@@HERDR /m);
-  for (let i = 1; i < sections.length; i++) {
-    const body = sections[i];
-    const nl = body.indexOf("\n");
-    const head = nl < 0 ? body : body.substring(0, nl);
-    const json = nl < 0 ? "" : body.substring(nl + 1).trim();
-    const words = head.trim().split(" ");
-    const id = words[0] || "";
-    const machine = id === "local" ? "" : id;
-    const target = words[1] && words[1] !== "-" ? words[1] : "";
-    const session = words[2] || "default";
-    const label = words.slice(3).join(" ").trim();
-    let list: unknown[] | null = null;
-    try {
-      const parsed = JSON.parse(json);
-      list = Array.isArray(parsed?.result?.agents) ? parsed.result.agents : null;
-    } catch { /* that machine did not answer */ }
-    if (!list) { failed.push(machine); continue; }
-    for (const raw of list) {
-      const a = (raw ?? {}) as Record<string, unknown>;
-      const pane = String(a.pane_id ?? "");
-      if (!pane) continue;
-      const cwd = String(a.foreground_cwd ?? a.cwd ?? "");
-      agents.push({
-        key: (machine || "local") + "/" + pane,
-        machine, target, session, label, pane,
-        agent: String(a.agent ?? ""),
-        status: String(a.agent_status ?? "unknown"),
-        title: plainText(a.terminal_title_stripped ?? a.terminal_title ?? ""),
-        project: baseName(cwd).split("--")[0],
-        cwd,
-      });
-    }
-  }
-  return { agents, failed, missing: false };
-}
-
 interface RunResult { code: number; stdout: string; stderr: string }
 
 function run(cmd: string, args: string[], timeoutMs: number, input?: string): Promise<RunResult> {
   return new Promise((resolve) => {
     const child = execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const missing = (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
       const code = err ? (typeof (err as NodeJS.ErrnoException).code === "number" ? Number((err as NodeJS.ErrnoException).code) : 1) : 0;
-      resolve({ code, stdout: String(stdout), stderr: String(stderr) });
+      resolve({ code, stdout: String(stdout), stderr: missing ? `${cmd} is not installed` : String(stderr) });
     });
     if (input !== undefined) { child.stdin?.end(input); }
   });
 }
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-// dist/src/herdr -> daemon/scripts
-const POLL_SCRIPT = path.resolve(here, "..", "..", "..", "scripts", "herdr-poll.sh");
-
 export class HerdrBridge {
-  agents: HerdrAgent[] = [];
-  available = true;
-  private timer: NodeJS.Timeout | null = null;
-  private polling = false;
-
-  constructor(private readonly onChange: (agents: HerdrAgent[]) => void, private intervalMs = 4000) {}
-
-  get running(): boolean { return this.timer !== null; }
-
-  start(): void {
-    if (this.timer) return;
-    void this.poll();
-    this.timer = setInterval(() => void this.poll(), this.intervalMs);
-  }
-
-  stop(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-  }
-
-  async poll(): Promise<void> {
-    if (this.polling) return;
-    this.polling = true;
-    try {
-      const r = await run("bash", [POLL_SCRIPT], 15000);
-      const parsed = parsePoll(r.stdout);
-      if (parsed.missing) {
-        this.available = false;
-        this.agents = [];
-        this.stop();
-      } else {
-        // A machine that did not answer keeps what it said last time.
-        const kept = this.agents.filter((a) => parsed.failed.includes(a.machine));
-        this.agents = parsed.agents.concat(kept);
-      }
-      this.onChange(this.agents);
-    } finally {
-      this.polling = false;
-    }
-  }
-
-  find(pane: string, machine = ""): HerdrAgent | undefined {
-    return this.agents.find((a) => a.pane === pane && a.machine === machine);
-  }
-
   private base(machine: string): string[] {
     if (!validMachine(machine)) throw new Error("bad machine id");
     return machine ? ["--machine", machine] : [];
   }
 
   private async herdr(machine: string, args: string[], timeoutMs = 10000): Promise<RunResult> {
-    if (!this.available) throw new Error("herdr is not installed");
     return run("herdr", [...this.base(machine), ...args], timeoutMs);
   }
 
@@ -219,7 +91,6 @@ export class HerdrBridge {
       const ran = await this.herdr(machine, ["pane", "run", pane, opts.command]);
       if (ran.code !== 0) throw new Error(ran.stderr.trim() || "herdr pane run failed");
     }
-    setTimeout(() => void this.poll(), 1500);
     return pane;
   }
 }

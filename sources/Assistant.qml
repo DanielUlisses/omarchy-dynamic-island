@@ -4,7 +4,7 @@ import Quickshell.Io
 import "../IslandModel.js" as Model
 
 // The island's line to island-agent-daemon (daemon/ in this repo): the coding
-// agents herdr and Claude Code's hooks report, the permission requests and
+// agents Claude Code's hooks report, the permission requests and
 // questions waiting on you, the diffs each session made, every account's plan
 // usage, and Island Chat.
 //
@@ -29,13 +29,8 @@ Item {
   property var agents: []
   property var approvals: []
   property var accounts: []
-  property bool herdrAvailable: false
-  property var herdrAgents: []
   property var totals: ({ added: 0, removed: 0 })
   property var secretary: ({ path: "", present: false })
-  // tk-hub (daemon/src/hub/hubBridge.ts): whether it is set up and answering,
-  // its counts, Today's first moves and its meetings.
-  property var hub: ({ configured: false, url: "", online: false, lastOkAt: 0, error: "", counts: {}, block: null, moves: [], meetings: [] })
   property var chat: ({ busy: false, messages: [], profileId: "", model: "", workspace: "island", error: "", status: "", asking: "", local: { available: false } })
 
   // Transcribed meetings, newest first (daemon: meetings.list).
@@ -52,11 +47,6 @@ Item {
   property real now: Date.now()
   Timer { interval: 30000; repeat: true; running: true; onTriggered: assistant.now = Date.now() }
   readonly property var headline: Model.planHeadline(accounts, now)
-
-  function rowFor(key) {
-    for (var i = 0; i < agents.length; i++) if (agents[i].key === key) return agents[i]
-    return null
-  }
 
   // ---- socket
   property int nextId: 1
@@ -139,11 +129,8 @@ Item {
     agents = s.agents || []
     approvals = s.approvals || []
     accounts = s.accounts || []
-    herdrAvailable = !!(s.herdr && s.herdr.available)
-    herdrAgents = s.herdr ? (s.herdr.agents || []) : []
     totals = s.totals || ({ added: 0, removed: 0 })
     secretary = s.secretary || ({ path: "", present: false })
-    if (s.hub) hub = s.hub
   }
 
   // ---- actions
@@ -177,16 +164,6 @@ Item {
 
   function chatSend(text, files, done) {
     call("chat.send", { text: text, files: files || [] }, function(r, err) { if (done) done(!!r, err) })
-  }
-
-  // Answers a devbox agent's dialog through the hub with option `option` (0-based).
-  function hubAnswer(key, option, done) {
-    call("hub.answer", { key: key, option: option }, function(r, err) { if (done) done(!!r, err) })
-  }
-
-  // A tk-hub move's action or Later (which: "action" | "later").
-  function hubMove(id, which, done) {
-    call("hub.move", { id: id, which: which }, function(r, err) { if (done) done(!!r, err) })
   }
 
   function refreshMeetings() {

@@ -1,9 +1,6 @@
-// One store for every coding agent the island knows about: the ones herdr
-// sees in its panes, and the Claude Code (or other) sessions that report
-// through island-hook. A hook session started inside herdr carries its pane
-// id (HERDR_PANE_ID), so the two are merged into one row: herdr says where it
-// runs and whether it is waiting, the hooks say what it is doing, what it
-// changed and what it is asking.
+// One store for every coding agent the island knows about: the Claude Code (or
+// other) sessions on this machine that report through island-hook, which say
+// what each is doing, what it changed and what it is asking.
 //
 // The store also holds the permission requests and questions waiting on a
 // human, from hooks and from Island Chat alike; each one resolves the promise
@@ -13,8 +10,6 @@ import { EventEmitter } from "node:events";
 import path from "node:path";
 import { canonicalConfigDir } from "../accounts/accountManager.js";
 import { fromToolInput, type FileDiff } from "../diff/diffEngine.js";
-import type { HerdrAgent } from "../herdr/herdrBridge.js";
-import type { HubAgent } from "../hub/hubBridge.js";
 import { asObject, asString, type Decision, type HookEvent } from "../protocol.js";
 
 export type SessionStatus = "working" | "blocked" | "idle" | "done";
@@ -128,26 +123,10 @@ export class SessionStore extends EventEmitter {
   private pending = new Map<string, Pending>();
   /** session id -> tool names allowed for the rest of that session. */
   private alwaysAllow = new Map<string, Set<string>>();
-  private herdr: HerdrAgent[] = [];
-  private hub: HubAgent[] = [];
   private nextDiffId = 1;
   private nextApprovalId = 1;
 
   private changed(): void { this.emit("change"); }
-
-  setHerdr(agents: HerdrAgent[]): void {
-    this.herdr = agents;
-    this.changed();
-  }
-
-  /** The devbox agents tk-hub reports (hub/hubBridge.ts). */
-  setHub(agents: HubAgent[]): void {
-    this.hub = agents;
-    this.changed();
-  }
-
-  /** herdr's agents, then the hub's, in herdr's shape. */
-  get herdrAgents(): HerdrAgent[] { return (this.herdr as HerdrAgent[]).concat(this.hub); }
 
   session(id: string): Session | undefined { return this.sessions.get(id); }
 
@@ -332,22 +311,12 @@ export class SessionStore extends EventEmitter {
 
   // ---- views
 
-  /**
-   * herdr's agents with the hook session in each pane folded in, then the hook
-   * sessions herdr does not know (started outside it). Most urgent first.
-   */
+  /** Every session as a row, most urgent first. */
   merged(): MergedAgent[] {
-    const out: MergedAgent[] = [];
-    const used = new Set<string>();
-    const blockedSessions = new Set(this.approvals().map((a) => a.sessionId));
-    for (const h of this.herdrAgents) {
-      const s = h.machine === "" && !isHub(h) ? [...this.sessions.values()].find((x) => x.herdrPane === h.pane) : undefined;
-      if (s) used.add(s.id);
-      out.push(row(h.key, h, s, blockedSessions));
-    }
-    for (const s of this.sessions.values()) if (!used.has(s.id)) out.push(row("hook/" + s.id, null, s, blockedSessions));
-    const rank: Record<string, number> = { blocked: 0, done: 1, working: 2, idle: 3, unknown: 4 };
-    return out.sort((a, b) => (rank[a.status] ?? 5) - (rank[b.status] ?? 5) || a.place.localeCompare(b.place));
+    const blocked = new Set(this.approvals().map((a) => a.sessionId));
+    const rank: Record<string, number> = { blocked: 0, done: 1, working: 2, idle: 3 };
+    return [...this.sessions.values()].map((s) => row(s, blocked))
+      .sort((a, b) => (rank[a.status] ?? 4) - (rank[b.status] ?? 4) || a.project.localeCompare(b.project));
   }
 
   diffs(sessionId: string): FileDiff[] { return this.sessions.get(sessionId)?.diffs ?? []; }
@@ -367,20 +336,14 @@ export class SessionStore extends EventEmitter {
   }
 }
 
-const isHub = (h: HerdrAgent | null): h is HubAgent => (h as HubAgent | null)?.source === "hub";
-
 export interface MergedAgent {
   key: string;
-  machine: string;
-  target: string;
-  session: string;
-  label: string;
+  /** The herdr pane it runs in, when it was started in one. */
   pane: string;
   agent: string;
   status: string;
   title: string;
   project: string;
-  place: string;
   color: string;
   hookSession: string;
   lastTool: string;
@@ -391,39 +354,18 @@ export interface MergedAgent {
   configDir: string;
   steps: Step[];
   terminal: Terminal | null;
-  /** "hub" for a devbox agent tk-hub reports, else "". */
-  source: string;
-  /** The hub's page for it. */
-  url: string;
-  nn: string;
-  client: string;
-  ask: HubAgent["ask"];
-  dialog: HubAgent["dialog"];
-  /** The hub can take an answer to its dialog from the island. */
-  answerable: boolean;
 }
 
-function row(key: string, h: HerdrAgent | null, s: Session | undefined, blocked: Set<string>): MergedAgent {
-  const agent = (s?.agent || h?.agent || "claude").toLowerCase();
-  // A pending approval is the most certain "needs you" there is; herdr's
-  // own reading of the screen comes next, then what the hooks last said.
-  let status = h?.status ?? s?.status ?? "unknown";
-  if (s && blocked.has(s.id)) status = "blocked";
-  else if (s && !h) status = s.status;
-  else if (s && h && (h.status === "unknown" || h.status === "idle") && s.status === "working") status = "working";
-  const project = h?.project || s?.project || "";
+function row(s: Session, blocked: Set<string>): MergedAgent {
+  const agent = (s.agent || "claude").toLowerCase();
   return {
-    key,
-    machine: h?.machine ?? "", target: h?.target ?? "", session: h?.session ?? "default", label: h?.label ?? "",
-    pane: h?.pane ?? s?.herdrPane ?? "", agent, status,
-    title: h?.title || s?.lastPrompt || "",
-    project, place: [h?.label, project].filter(Boolean).join(" · "),
+    key: "hook/" + s.id, pane: s.herdrPane, agent,
+    // A pending approval is the most certain "needs you" there is.
+    status: blocked.has(s.id) ? "blocked" : s.status,
+    title: s.lastPrompt, project: s.project,
     color: AGENT_COLORS[agent] ?? AGENT_COLORS.claude,
-    hookSession: s?.id ?? "", lastTool: s?.lastTool ?? "", lastPrompt: s?.lastPrompt ?? "",
-    added: s?.added ?? 0, removed: s?.removed ?? 0, diffCount: s?.diffs.length ?? 0, configDir: s?.configDir ?? "",
-    steps: s?.steps ?? [], terminal: s?.terminal ?? null,
-    source: isHub(h) ? "hub" : "", url: isHub(h) ? h.url : "", nn: isHub(h) ? h.nn : "", client: isHub(h) ? h.client : "",
-    ask: isHub(h) ? h.ask : null, dialog: isHub(h) ? h.dialog : null,
-    answerable: isHub(h) && h.status === "blocked" && !!h.dialog && !!h.answer,
+    hookSession: s.id, lastTool: s.lastTool, lastPrompt: s.lastPrompt,
+    added: s.added, removed: s.removed, diffCount: s.diffs.length, configDir: s.configDir,
+    steps: s.steps, terminal: s.terminal,
   };
 }
