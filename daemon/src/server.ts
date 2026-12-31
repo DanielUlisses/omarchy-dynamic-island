@@ -8,7 +8,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { AccountManager } from "./accounts/accountManager.js";
-import type { AgentChat } from "./chat/agentChat.js";
+import { isWorkspace, type AgentChat } from "./chat/agentChat.js";
 import { deleteMeeting, listMeetings } from "./meetings/meetings.js";
 import type { HerdrBridge } from "./herdr/herdrBridge.js";
 import type { HubBridge } from "./hub/hubBridge.js";
@@ -213,7 +213,7 @@ export class IslandServer {
         chat.configure({
           profileId: typeof p.profileId === "string" ? p.profileId : undefined,
           model: typeof p.model === "string" ? p.model : undefined,
-          workspace: p.workspace === "secretary" || p.workspace === "island" || p.workspace === "hub" ? p.workspace : undefined,
+          workspace: isWorkspace(p.workspace) ? p.workspace : undefined,
         });
         return {};
       case "chat.send": {

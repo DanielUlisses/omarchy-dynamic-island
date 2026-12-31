@@ -5,8 +5,10 @@ import "../IslandModel.js" as Model
 
 // Chat: talk to an agent from the island. Chips on top pick the account (any
 // Claude login, API key or local Ollama), the model, and the workspace:
-// "Island" (the island's own tools over herdr and your sessions) or
-// "Secretary" (your secretary repo, with its rules and skills).
+// "Island" (the island's own tools over herdr and your sessions),
+// "Secretary" (your secretary repo, with its rules and skills), "Hub"
+// (questions for tk-hub) or "Local" (pi, the offline assistant: its own model,
+// checks and guard, so no account and no model to pick).
 //
 // Drop files on the island, or press 󰹑 to capture a screen region, to attach
 // them. Tool calls show as badges under the answer; anything that changes
@@ -28,13 +30,24 @@ Item {
   readonly property bool secretary: chat.workspace === "secretary"
   // Hub mode: questions go to tk-hub (POST /api/ask); "#07", a board or a page jumps there.
   readonly property bool hubMode: chat.workspace === "hub"
+  // Local mode: pi over its RPC mode (daemon/src/pi/piBridge.ts).
+  readonly property bool localMode: chat.workspace === "local"
+  readonly property bool localReady: !!chat.local && chat.local.available
+  // The question pi waits for a typed answer to, "" when none.
+  readonly property string asking: chat.asking || ""
+  // A request of this chat's own, answered here: the island's card stays away while the workspace is open.
+  readonly property var approval: {
+    var list = assistant.approvals
+    for (var i = 0; i < list.length; i++) if (list[i].source === "chat") return list[i]
+    return null
+  }
   readonly property bool hubReady: !!assistant.hub && assistant.hub.configured
   readonly property var last: chat.messages.length > 0 ? chat.messages[chat.messages.length - 1] : null
   readonly property bool thinking: chat.busy && (!last || last.role === "user" || !last.text)
   // Messages already on screen: the list is rebuilt on every update, and only
   // new ones should rise in.
   property var shownIds: ({})
-  readonly property var noMessage: ({ id: "", role: "assistant", text: "", tools: [], attachments: [] })
+  readonly property var noMessage: ({ id: "", role: "assistant", text: "", tools: [], attachments: [], verdicts: [], warning: "" })
 
   function copyText(text) { Quickshell.execDetached(["wl-copy", "--", text]) }
   // Typing while a message holds the focus (text selected in it) goes on in the prompt.
@@ -57,11 +70,12 @@ Item {
     assistant.chatConfigure({ profileId: next.id, model: "" })
   }
 
-  // Island -> Secretary (when there is one) -> Hub (when set up) -> Island.
+  // Island -> Secretary (when there is one) -> Hub (when set up) -> Local (when pi is here) -> Island.
   function cycleWorkspace() {
     var order = ["island"]
     if (assistant.secretary.present || secretary) order.push("secretary")
     if (hubReady || hubMode) order.push("hub")
+    if (localReady || localMode) order.push("local")
     if (order.length < 2) return
     var i = order.indexOf(chat.workspace)
     assistant.chatConfigure({ workspace: order[(i + 1) % order.length] })
@@ -86,7 +100,11 @@ Item {
 
   function send() {
     var text = input.text.trim()
-    if ((!text && island.chatAttachments.length === 0) || chat.busy) return
+    if ((!text && island.chatAttachments.length === 0) || (chat.busy && !asking)) return
+    if (asking) {
+      if (text) { assistant.chatSend(text, []); input.text = "" }
+      return
+    }
     if (hubMode) {
       if (!text) return
       var jump = Model.hubJump(text, assistant.agents, assistant.hub.meetings, assistant.hub.url)
@@ -99,7 +117,7 @@ Item {
       island.chatAttachments = []
       return
     }
-    if (account && !chat.profileId) assistant.chatConfigure({ profileId: account.id, model: model })
+    if (account && !chat.profileId && !localMode) assistant.chatConfigure({ profileId: account.id, model: model })
     assistant.chatSend(text, island.chatAttachments)
     input.text = ""
     island.chatAttachments = []
@@ -136,7 +154,7 @@ Item {
     base: island.fg
     ink: island.surface
     accent: island.accentColor
-    glow: view.secretary ? island.accentColor : "#d97757"
+    glow: view.secretary ? island.accentColor : (view.localMode ? "#22d3ee" : "#d97757")
     alert: island.orangeColor
     good: island.greenColor
     lookX: island.lookX
@@ -157,6 +175,7 @@ Item {
       height: island.s(26)
 
       Item {
+        visible: !view.localMode
         width: accountChip.implicitWidth
         height: parent.height
         PillButton {
@@ -174,12 +193,12 @@ Item {
           color: view.account && view.account.health === "error" ? island.urgentColor : island.greenColor
         }
       }
-      PillButton { island: view.island; label: view.modelLabel(view.model); visible: !!view.model; onClicked: view.cycleModel() }
+      PillButton { island: view.island; label: view.modelLabel(view.model); visible: !!view.model && !view.localMode; onClicked: view.cycleModel() }
       PillButton {
         island: view.island
-        label: view.hubMode ? "󰖟  Hub" : (view.secretary ? "󰃖  Secretary" : "󰚩  Island")
-        visible: view.assistant.secretary.present || view.secretary || view.hubReady || view.hubMode
-        selected: view.secretary || view.hubMode
+        label: view.localMode ? "󰌢  Local" : view.hubMode ? "󰖟  Hub" : (view.secretary ? "󰃖  Secretary" : "󰚩  Island")
+        visible: view.assistant.secretary.present || view.secretary || view.hubReady || view.hubMode || view.localReady || view.localMode
+        selected: view.secretary || view.hubMode || view.localMode
         onClicked: view.cycleWorkspace()
       }
     }
@@ -189,7 +208,7 @@ Item {
       anchors.bottom: inputBar.top
       anchors.bottomMargin: island.s(8)
       visible: view.chat.messages.length === 0 && island.chatAttachments.length === 0
-      text: "Ctrl+A agent  ·  Ctrl+M model  ·  Ctrl+S account  ·  Ctrl+N new  ·  Shift+Enter new line"
+      text: view.localMode ? "Ctrl+A agent  ·  Ctrl+N new  ·  Shift+Enter new line" : "Ctrl+A agent  ·  Ctrl+M model  ·  Ctrl+S account  ·  Ctrl+N new  ·  Shift+Enter new line"
       textFormat: Text.PlainText
       renderType: Text.NativeRendering
       font.family: island.textFamily
@@ -209,7 +228,7 @@ Item {
       id: list
       y: header.height + island.s(10)
       width: parent.width
-      height: inputBar.y - y - island.s(8) - (attachRow.visible ? attachRow.height + island.s(6) : 0)
+      height: inputBar.y - y - island.s(8) - (requestCard.visible ? requestCard.height + island.s(8) : 0) - (attachRow.visible ? attachRow.height + island.s(6) : 0)
       clip: true
       spacing: island.s(10)
       boundsBehavior: Flickable.StopAtBounds
@@ -225,10 +244,11 @@ Item {
       onContentHeightChanged: if (follow) Qt.callLater(function() { if (list.follow) list.positionViewAtEnd() })
       footer: Item {
         width: list.width
-        height: view.thinking ? island.s(26) : 0
+        readonly property bool shown: view.thinking || (view.chat.busy && !!view.chat.status)
+        height: shown ? island.s(26) : 0
         // ● ● ● while the answer hasn't started.
         Row {
-          visible: view.thinking
+          visible: parent.shown
           x: island.s(4)
           anchors.verticalCenter: parent.verticalCenter
           spacing: island.s(5)
@@ -236,12 +256,13 @@ Item {
             model: 3
             delegate: Rectangle {
               required property int index
+              anchors.verticalCenter: parent.verticalCenter
               width: island.s(6)
               height: width
               radius: width / 2
               color: island.fgDim
               SequentialAnimation on opacity {
-                running: view.thinking
+                running: view.chat.busy
                 loops: Animation.Infinite
                 PauseAnimation { duration: index * 160 }
                 NumberAnimation { to: 1; duration: 260 }
@@ -249,6 +270,17 @@ Item {
                 PauseAnimation { duration: (2 - index) * 160 + 120 }
               }
             }
+          }
+          // What the local assistant is busy with: "Checking first: net-check".
+          Text {
+            visible: text !== ""
+            leftPadding: island.s(4)
+            anchors.verticalCenter: parent.verticalCenter
+            text: view.chat.status || ""
+            textFormat: Text.PlainText
+            font.family: island.textFamily
+            font.pixelSize: island.f(11)
+            color: island.fgDim
           }
         }
       }
@@ -260,6 +292,7 @@ Item {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
         text: !view.assistant.connected ? "The island daemon isn't running."
+          : view.localMode ? "Ask about this laptop: is the network working, why is it slow, which key does… It runs here, offline."
           : view.hubMode ? "Ask the hub: what's blocking pythian, what did the agents finish today… or type #07, a board or a page to jump there"
           : view.secretary ? "Ask your secretary: plan the day, what's booked, draft the hours…"
           : "Ask about your agents: why is one blocked, what did it change, start a task in a new pane…"
@@ -326,6 +359,17 @@ Item {
               font.family: island.textFamily
               font.pixelSize: island.f(12)
               color: island.fgDim
+            }
+
+            // Local: what the checks found, as they wrote it.
+            Repeater {
+              model: (msg.modelData.verdicts || []).length
+              delegate: VerdictCard {
+                required property int index
+                island: view.island
+                verdict: (msg.modelData.verdicts || [])[index] || null
+                width: body.width
+              }
             }
 
             Repeater {
@@ -415,6 +459,28 @@ Item {
                 }
               }
             }
+
+            // Local: the harness still finds the answer wrong after sending it back.
+            Rectangle {
+              objectName: "warning"
+              visible: !!msg.modelData.warning
+              width: body.width
+              height: warnText.implicitHeight + island.s(16)
+              radius: island.s(12)
+              color: Util.alpha(island.orangeColor, 0.14)
+              Text {
+                id: warnText
+                x: island.s(12)
+                y: island.s(8)
+                width: parent.width - x * 2
+                text: "󰀦  " + (msg.modelData.warning || "")
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                font.family: island.textFamily
+                font.pixelSize: island.f(12)
+                color: island.orangeColor
+              }
+            }
           }
 
           Rectangle {
@@ -491,6 +557,19 @@ Item {
           }
         }
       }
+    }
+
+    ApprovalCard {
+      id: requestCard
+      visible: !!view.approval
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.bottom: attachRow.visible ? attachRow.top : inputBar.top
+      anchors.bottomMargin: island.s(6)
+      height: visible ? (view.approval.questions.length || view.approval.reason ? Model.approvalSize(view.approval).h - island.s(10) : island.s(118)) : 0
+      island: view.island
+      approval: view.approval
+      compact: true
     }
 
     Row {
@@ -609,7 +688,7 @@ Item {
             anchors.fill: parent
             verticalAlignment: Text.AlignVCenter
             visible: !input.text
-            text: view.chat.messages.length > 0 ? "Continue…" : (view.hubMode ? "Ask the hub, or #07…" : (view.secretary ? "Ask your secretary…" : "Ask the island…"))
+            text: view.asking ? view.asking : view.chat.messages.length > 0 ? "Continue…" : (view.localMode ? "Ask your laptop…" : view.hubMode ? "Ask the hub, or #07…" : (view.secretary ? "Ask your secretary…" : "Ask the island…"))
             textFormat: Text.PlainText
             font: input.font
             color: Util.alpha(island.fg, 0.38)
@@ -627,8 +706,10 @@ Item {
         width: island.s(30)
         height: width
         radius: width / 2
+        // Busy, but waiting for what you type: sends once there is something to send.
+        readonly property bool stops: view.chat.busy && !(view.asking && input.text.trim() !== "")
         readonly property bool ready: view.chat.busy || input.text.trim() !== "" || island.chatAttachments.length > 0
-        color: view.chat.busy ? island.urgentColor : island.fg
+        color: stops ? island.urgentColor : island.fg
         opacity: ready ? 1 : 0.35
         scale: sendMouse.pressed ? 0.88 : 1
         Behavior on opacity { NumberAnimation { duration: 160 } }
@@ -637,7 +718,7 @@ Item {
 
         Text {
           anchors.centerIn: parent
-          text: view.chat.busy ? "󰓛" : "󰁝"
+          text: sendButton.stops ? "󰓛" : "󰁝"
           textFormat: Text.PlainText
           renderType: Text.NativeRendering
           font.family: island.fontFamily
@@ -648,7 +729,7 @@ Item {
           id: sendMouse
           anchors.fill: parent
           cursorShape: Qt.PointingHandCursor
-          onClicked: view.chat.busy ? view.assistant.chatStop() : view.send()
+          onClicked: sendButton.stops ? view.assistant.chatStop() : view.send()
         }
       }
     }

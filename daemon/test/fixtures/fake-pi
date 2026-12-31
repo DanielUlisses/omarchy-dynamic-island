@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+// Stands in for `pi-local rpc`: the records are the ones pi 1.10.0 sends, with
+// the harness's extensions on. What it does depends on the question.
+if (process.argv[2] !== "rpc") process.exit(2);
+const out = (r) => process.stdout.write(JSON.stringify(r) + "\n");
+const text = (t) => ({ role: "assistant", content: t ? [{ type: "text", text: t }] : [], stopReason: "stop" });
+const say = (t) => {
+  out({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } });
+  for (const delta of t.match(/\S+\s*/g) ?? []) out({ type: "message_update", usage: {}, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta } });
+  out({ type: "message_end", message: text(t) });
+};
+const settled = (aborted = false) => { out({ type: "agent_end", messages: [], willRetry: false }); out({ type: "agent_settled", aborted }); };
+const waiting = new Map();
+let n = 0, stopped = false;
+const dialog = (r) => new Promise((done) => { const id = `ui-${++n}`; waiting.set(id, done); out({ type: "extension_ui_request", id, ...r }); });
+const guard = (reason, what) => dialog({ method: "select", title: `${reason}:\n\n  ${what}\n\nAllow?`, options: ["Yes, once", "Yes, this exact one for the session", "No"] });
+const tool = async (toolName, args, run) => {
+  const toolCallId = `call_${++n}`;
+  out({ type: "tool_execution_start", toolCallId, toolName, args });
+  const { said, isError } = await run();
+  out({ type: "tool_execution_end", toolCallId, toolName, result: { content: [{ type: "text", text: said }], details: {} }, isError });
+};
+const LOOKED = "These checks just ran on this laptop. Answer from them, starting from the VERDICT line.\n\n$ net-check\nVERDICT: connected on wlan0, but the router (192.168.1.1) does not answer.\n## Steps\n  1 card wlan0: connected\n  3 router: no answer\n\nHow it is on this laptop:\n- a hint for the model";
+
+async function prompt(id, message) {
+  const accept = (disposition) => out({ id, type: "response", command: "prompt", success: true, data: { disposition } });
+  if (message.startsWith("/")) { out({ type: "extension_ui_request", id: "n", method: "notify", message: "1. the printer is 10.0.0.9", notifyType: "info" }); return accept("handled"); }
+  if (message === "refused") return out({ id, type: "response", command: "prompt", success: false, error: "No model" });
+  if (message === "crash") { process.stderr.write("extension not found\n"); process.exit(1); }
+  if (message === "deaf") return;
+  accept("started");
+  stopped = false;
+  if (message === "network") {
+    out({ type: "extension_ui_request", id: "n", method: "notify", message: "Checking first: net-check", notifyType: "info" });
+    out({ type: "message_end", message: { role: "custom", customType: "first-look", content: LOOKED, display: false } });
+    say("The router is silent.\u2028Restart it.");
+  } else if (message.startsWith("bash ")) {
+    const command = message.slice(5);
+    let answer;
+    await tool("bash", { command }, async () => {
+      answer = await guard("It runs as root", command);
+      return String(answer.value).startsWith("Yes") ? { said: "ok", isError: false } : { said: "Daniel said no.", isError: true };
+    });
+    say("answered " + JSON.stringify(answer));
+  } else if (message === "write") {
+    await tool("write", { path: "/etc/x", content: "one\ntwo" }, async () => { await guard("It is outside the folder you are working in", "write /etc/x"); return { said: "", isError: false }; });
+    say("written");
+  } else if (message === "ask") {
+    const a = await dialog({ method: "select", title: "Which network?", options: ["Home", "No idea", "Something else (type it)"] });
+    const b = a.value === "Something else (type it)" ? await dialog({ method: "input", title: "Which network?" }) : a;
+    say("answered " + JSON.stringify(b));
+  } else if (message === "timed") {
+    say("answered " + JSON.stringify(await dialog({ method: "confirm", title: "Clear?", message: "All of it", timeout: 30 })));
+  } else if (message === "corrected") {
+    say("Run frobnicate."); out({ type: "agent_end", messages: [], willRetry: false });
+    out({ type: "entry_appended", entry: { customType: "answer-check", content: "wrong" } });
+    say("Run uname.");
+    out({ type: "extension_ui_request", id: "n", method: "notify", message: "Do not run this answer as it is", notifyType: "warning" });
+  } else if (message === "model gone") {
+    out({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "Connection error.: ECONNREFUSED" } });
+  } else if (message === "endless" || message === "stuck") {
+    if (message === "stuck") stopped = null;
+    say("still going");
+    return;
+  } else say("pid " + process.pid);
+  if (!stopped) settled();
+}
+
+let buf = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (c) => {
+  buf += c;
+  let i;
+  while ((i = buf.indexOf("\n")) !== -1) {
+    const r = JSON.parse(buf.slice(0, i));
+    buf = buf.slice(i + 1);
+    if (r.type === "prompt") void prompt(r.id, r.message);
+    else if (r.type === "extension_ui_response") { waiting.get(r.id)?.(r); waiting.delete(r.id); }
+    else if (r.type === "abort" && stopped !== null) { stopped = true; settled(true); }
+  }
+});
+process.stdin.on("end", () => process.exit(0));
