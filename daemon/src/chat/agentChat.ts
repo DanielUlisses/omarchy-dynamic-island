@@ -8,10 +8,8 @@
 // - An Anthropic API profile runs a Messages API tool loop with its key.
 // - An Ollama profile talks to the local Ollama server, with the same tools when
 //   the model supports them (Qwen3 does) and plain conversation when it doesn't.
-// - The Local workspace needs no account: it asks pi, the offline assistant,
-//   with its own tools, checks and guard (pi/piBridge.ts).
 //
-// The other back ends get the island's own tools (tools.ts). Anything that
+// Every back end gets the island's own tools (tools.ts). Anything that
 // changes something asks first, on the same approval card hook sessions use.
 
 import Anthropic from "@anthropic-ai/sdk";
@@ -23,18 +21,16 @@ import os from "node:os";
 import path from "node:path";
 import { canonicalConfigDir, type AccountManager, type Profile } from "../accounts/accountManager.js";
 import type { HerdrBridge } from "../herdr/herdrBridge.js";
-import type { PiBridge, PiHandlers } from "../pi/piBridge.js";
-import type { Verdict } from "../pi/verdict.js";
-import { asObject, asString, type Decision } from "../protocol.js";
+import { asObject, asString } from "../protocol.js";
 import type { SessionStore } from "../store/sessionStore.js";
 import { jsonSchema, parseArgs, TOOLS, toolByName, type ToolContext } from "./tools.js";
 
 /** What Hub mode asks. Nothing provides it since the island let go of tk-hub, so the mode is never offered. */
 interface HubAsk { configured: boolean; ask(question: string, followUp: number | null, abort?: AbortSignal): Promise<{ id: number | null; answer: string; error: string }> }
 
-/** Island (its own tools), Secretary (the secretary repo), Hub (questions for tk-hub), Local (pi, offline). */
-export type Workspace = "island" | "secretary" | "hub" | "local";
-export const isWorkspace = (v: unknown): v is Workspace => v === "island" || v === "secretary" || v === "hub" || v === "local";
+/** Island (its own tools), Secretary (the secretary repo), Hub (questions for tk-hub). */
+export type Workspace = "island" | "secretary" | "hub";
+export const isWorkspace = (v: unknown): v is Workspace => v === "island" || v === "secretary" || v === "hub";
 
 export interface ChatTool { id: string; name: string; summary: string; status: "running" | "done" | "error" | "denied" }
 
@@ -44,10 +40,6 @@ export interface ChatMessage {
   text: string;
   tools: ChatTool[];
   attachments: string[];
-  /** Local: what the harness's checks found. */
-  verdicts?: Verdict[];
-  /** Local: why the answer should not be trusted as it is. */
-  warning?: string;
 }
 
 const MAX_ATTACH_TEXT = 200 * 1024;
@@ -112,11 +104,8 @@ export class AgentChat extends EventEmitter {
   private boundTo = "";
   /** Hub mode: the last question asked, so the next one follows it. */
   private lastAsk: number | null = null;
-  /** Local: what pi is busy with, and the question it waits for a typed answer to. */
-  private status = "";
-  private asking: { question: string; answer: (text: string | null) => void } | null = null;
 
-  constructor(private readonly ctx: ToolContext & { accounts: AccountManager; store: SessionStore; herdr: HerdrBridge; hub?: HubAsk; pi?: PiBridge }) {
+  constructor(private readonly ctx: ToolContext & { accounts: AccountManager; store: SessionStore; herdr: HerdrBridge; hub?: HubAsk }) {
     super();
     this.workspace = ctx.accounts.chatDefaults().workspace;
   }
@@ -132,7 +121,6 @@ export class AgentChat extends EventEmitter {
   snapshot(): unknown {
     return {
       busy: this.busy, profileId: this.profileId, workspace: this.workspace, error: this.error,
-      status: this.status, asking: this.asking?.question ?? "", local: { available: !!this.ctx.pi?.available },
       // No pick yet: the model the next message will use.
       model: this.model || (() => { const p = this.profile(); return p ? this.ctx.accounts.chatModelFor(p) : ""; })(),
       messages: this.messages.slice(-40),
@@ -141,7 +129,6 @@ export class AgentChat extends EventEmitter {
 
   reset(): void {
     this.stop();
-    this.ctx.pi?.close();
     this.messages = [];
     this.sdkSession = "";
     this.apiHistory = [];
@@ -168,7 +155,7 @@ export class AgentChat extends EventEmitter {
   configure(opts: { profileId?: string; model?: string; workspace?: Workspace }): void {
     if (opts.profileId !== undefined) this.profileId = opts.profileId;
     if (opts.model !== undefined) this.model = opts.model;
-    if (opts.workspace !== undefined) this.workspace = opts.workspace;
+    if (opts.workspace !== undefined) this.workspace = opts.workspace === "secretary" || opts.workspace === "hub" ? opts.workspace : "island";
     this.changed();
   }
 
@@ -184,11 +171,8 @@ export class AgentChat extends EventEmitter {
   }
 
   async send(text: string, files: string[]): Promise<void> {
-    // pi asked something that is answered by typing.
-    if (this.asking) return this.asking.answer(text);
     if (this.busy) throw new Error("still answering");
     if (this.workspace === "hub") return this.viaHub(text);
-    if (this.workspace === "local") return this.viaLocal(text, files);
     const profile = this.profile();
     if (!profile) throw new Error("no account configured (accounts.json)");
     this.profileId = profile.id;
@@ -248,112 +232,6 @@ export class AgentChat extends EventEmitter {
       this.abort = null;
       this.changed();
     }
-  }
-
-  // ---- Local: pi, the offline assistant, over its RPC mode
-
-  private async viaLocal(text: string, files: string[]): Promise<void> {
-    const pi = this.ctx.pi;
-    // Another workspace talked in between: pi starts afresh too.
-    if (this.boundTo !== "local") { pi?.close(); this.boundTo = "local"; }
-    const paths = files.map((f) => f.replace(/^file:\/\//, ""));
-    this.messages.push({ id: this.nextId++, role: "user", text, tools: [], attachments: paths.map((f) => path.basename(f)) });
-    const newReply = (): ChatMessage => {
-      const m: ChatMessage = { id: this.nextId++, role: "assistant", text: "", tools: [], attachments: [], verdicts: [], warning: "" };
-      this.messages.push(m);
-      return m;
-    };
-    const replies = [newReply()];
-    const reply = () => replies[replies.length - 1];
-    const abort = new AbortController();
-    this.busy = true;
-    this.error = "";
-    this.abort = abort;
-    this.changed();
-
-    const tools = new Map<string, ChatTool>();
-    const setStatus = (s: string) => { if (s !== this.status) { this.status = s; this.changed(); } };
-    const on: PiHandlers = {
-      status: setStatus,
-      answer: (t) => { reply().text = t; this.changed(); },
-      warning: (t) => { reply().warning = [reply().warning, t].filter(Boolean).join("\n"); this.changed(); },
-      verdicts: (found) => {
-        const have = replies.flatMap((r) => r.verdicts ?? []);
-        reply().verdicts!.push(...found.filter((v) => !have.some((h) => h.check === v.check && h.line === v.line)));
-        this.changed();
-      },
-      toolStart: (id, name, args) => { tools.set(id, this.toolStarted(reply(), id, name, args)); },
-      toolEnd: (id, status) => { const t = tools.get(id); if (t) { t.status = status; this.changed(); } },
-      approve: async (req, signal) => {
-        const d = await this.card({
-          tool: req.tool, input: {}, detail: req.detail, reason: req.reason || "The guard asks", canAlwaysAllow: req.canRemember,
-        }, signal);
-        if (!d) return null;
-        return d.kind === "allow" ? "once" : d.kind === "always_allow" ? "always" : "no";
-      },
-      choose: async (question, options, signal) => {
-        if (options.length === 0) return null;
-        const d = await this.card({
-          tool: "AskUserQuestion", canAlwaysAllow: false,
-          input: { questions: [{ question: question || "Which one?", header: "Local asks", options: options.map((label) => ({ label })) }] },
-        }, signal);
-        const a = d?.kind === "answer" ? Object.values(d.answers)[0] : null;
-        return typeof a === "string" ? a : null;
-      },
-      type: (question, signal) => new Promise((resolve) => {
-        const done = (t: string | null) => {
-          signal.removeEventListener("abort", withdrawn);
-          this.asking = null;
-          this.status = "Thinking";
-          if (t !== null) {
-            // The question and its answer read as a turn; pi goes on under them.
-            if (!reply().text) reply().text = question;
-            this.messages.push({ id: this.nextId++, role: "user", text: t, tools: [], attachments: [] });
-            replies.push(newReply());
-          }
-          this.changed();
-          resolve(t);
-        };
-        const withdrawn = () => done(null);
-        if (signal.aborted) return resolve(null);
-        signal.addEventListener("abort", withdrawn, { once: true });
-        this.asking = { question: question || "Type your answer", answer: done };
-        this.status = this.asking.question;
-        this.changed();
-      }),
-    };
-    try {
-      if (!pi) throw new Error("the local assistant is not here");
-      if (paths.some((f) => IMAGE_TYPES[path.extname(f).toLowerCase()])) throw new Error("Local can't look at pictures: its model reads text only");
-      await pi.ask(paths.length ? `${text}\n\nFiles Daniel attached, read them when needed:\n${paths.map((f) => "- " + f).join("\n")}` : text, on, abort.signal);
-    } catch (e) {
-      if (!abort.signal.aborted) {
-        this.error = String((e as Error).message ?? e);
-        this.messages.push({ id: this.nextId++, role: "error", text: this.error, tools: [], attachments: [] });
-      }
-    } finally {
-      this.busy = false;
-      this.abort = null;
-      this.status = "";
-      this.messages = this.messages.filter((m) => !replies.includes(m) || m.text || m.tools.length || m.verdicts?.length || m.warning);
-      this.changed();
-    }
-  }
-
-  /** A card of pi's; withdrawn when nobody waits for it any more. */
-  private async card(req: { tool: string; input: Record<string, unknown>; canAlwaysAllow: boolean; detail?: string; reason?: string }, signal: AbortSignal): Promise<Decision | null> {
-    if (signal.aborted) return null;
-    const { id, decision } = this.ctx.store.requestApproval({
-      source: "chat", sessionId: "island-local", agent: "pi", project: "Local", herdrPane: "", ...req,
-    });
-    const withdraw = () => this.ctx.store.cancel(id);
-    signal.addEventListener("abort", withdraw, { once: true });
-    this.status = "Waiting for you";
-    this.changed();
-    const d = await decision;
-    signal.removeEventListener("abort", withdraw);
-    if (this.busy) { this.status = "Thinking"; this.changed(); }
-    return d;
   }
 
   // ---- approvals for the chat's own tool calls
@@ -617,7 +495,7 @@ export class AgentChat extends EventEmitter {
 
 function summarize(input: unknown): string {
   const o = asObject(input) ?? {};
-  const s = ["command", "pane", "cwd", "repo", "session", "file_path", "path", "pattern", "query", "url", "question", "description"]
+  const s = ["command", "pane", "cwd", "repo", "session", "file_path", "pattern", "query", "url", "description"]
     .map((k) => asString(o[k])).find((v) => v) ?? "";
   return s.length > 80 ? s.slice(0, 79) + "…" : s;
 }

@@ -8,7 +8,6 @@ import path from "node:path";
 import { AccountManager } from "./accounts/accountManager.js";
 import { AgentChat } from "./chat/agentChat.js";
 import { HerdrBridge } from "./herdr/herdrBridge.js";
-import { findLauncher, PiBridge } from "./pi/piBridge.js";
 import { asObject, configDir, socketPath } from "./protocol.js";
 import { IslandServer } from "./server.js";
 import { agentApprovals, islandSettings } from "./shellSettings.js";
@@ -26,8 +25,7 @@ async function main(): Promise<void> {
   const store = new SessionStore();
   const herdr = new HerdrBridge();
   const accounts = new AccountManager();
-  const pi = new PiBridge({ launcher: () => findLauncher(islandSettings().localAgent) });
-  const chat = new AgentChat({ store, herdr, accounts, pi });
+  const chat = new AgentChat({ store, herdr, accounts });
   const server = new IslandServer(socketPath(), { store, herdr, accounts, chat, agentApprovals: () => agentApprovals(islandSettings()), reportToHerdr: cfg.reportToHerdr });
 
   if (!(await server.listen())) {
@@ -40,7 +38,6 @@ async function main(): Promise<void> {
   const quit = () => {
     accounts.stop();
     chat.stop();
-    pi.close();
     server.close();
     process.exit(0);
   };

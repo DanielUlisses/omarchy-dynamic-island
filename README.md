@@ -142,7 +142,6 @@ apply as soon as you save the file.
 | `agentApprovals` | `false` | Bring the permission requests and questions of agents running in a terminal or in Claude desktop to the island too. Off, they are asked only on the agent's own screen |
 | `secretaryPath` | `"~/secretary"` | Your [secretary](#secretary) checkout, for Island Chat's Secretary workspace |
 | `chatWorkspace` | `"island"` | Where Island Chat starts: `"island"` or `"secretary"` (needs a CLAUDE.md in `secretaryPath`) |
-| `localAgent` | `""` | The offline assistant's launcher, for Island Chat's [Local](#local) workspace, e.g. `"~/repos/omarchy-overrides/bin/pi-local"`; empty looks for `pi-local` on the `PATH` and in `~/.local/bin` |
 | `chatModel` | `""` | The model Island Chat starts on, e.g. `"claude-sonnet-5-6"`, when the account offers it; empty for the account's default |
 | `clockFormat` | `"h:mm AP"` | Qt date format for the expanded clock |
 | `mediaLingerSeconds` | `30` | How long a paused track stays in the island |
@@ -284,11 +283,11 @@ herdr.
 
 | Piece | What it does |
 |---|---|
-| Approval card | When Island Chat needs your OK (its own tools, Secretary, Local), the island opens by itself with the command or file, and **Allow**, **Always** (adds Claude's suggested rule), **Deny** and **Pane** (jump to its herdr pane). Questions (`AskUserQuestion`) show their options, one step at a time. With `agentApprovals` on, local Claude Code sessions ask here too; answering in the terminal instead works, and the card goes away |
+| Approval card | When Island Chat needs your OK (its own tools, Secretary), the island opens by itself with the command or file, and **Allow**, **Always** (adds Claude's suggested rule), **Deny** and **Pane** (jump to its herdr pane). Questions (`AskUserQuestion`) show their options, one step at a time. With `agentApprovals` on, local Claude Code sessions ask here too; answering in the terminal instead works, and the card goes away |
 | Home | One agent at a time (‹ › pages through them, the one that needs you first): its avatar, what it did this turn step by step (Read ✓, Edit ✓, Bash …, Done), the file it is changing shown like an editor tab, and the last command with the tail of its output (PASS/FAIL). Every session's diffs are kept (the last 50 per session, up to 4,000 lines each). It shows the Claude Code sessions on this machine that report through the hooks. Home takes the keyboard when it opens: **Ctrl+A** (or a click on the avatar) the next agent, **Ctrl+Shift+A** the previous one, ← → page
 | Plans | Every account's 5-hour and weekly usage, when each resets ("Resets in 1h 42m"), how many sessions use it, **Default** (new shells use it) and **herdr** (open a tab signed in to it). The pill is green below 50 %, orange to 80 % and red above |
 | Meetings | Everything you transcribed, grouped by meeting title, newest first. Per meeting: open the summary or transcript, **Ask** (attaches the transcript to Chat), **To-dos** (asks the agent for decisions, action items and open questions) and delete (press twice). Opens with `SUPER + ALT + M` (`island-ctl meetings`) |
-| Chat | Chat with Claude (any of your logins or an API key) or a local Ollama model from the island (tool-capable models such as Qwen3 get the same tools as Claude). It opens on a third of the screen; Enter sends, Shift+Enter starts a new line. Pick the model in the header. Hover a message and press 󰆏 to copy its text. `SUPER + A` opens a fresh chat on the defaults (Secretary, `chatModel`, the default account) with the cursor in the box; **Ctrl+A** switches Island/Secretary/Local, **Ctrl+M** the model, **Ctrl+S** the account and **Ctrl+N** starts a new chat. Secretary runs like its `start.sh`: its `secretary.env` 1Password references are resolved once (one prompt, kept until the daemon restarts) and it has the Chrome tools Drop files on the island or press 󰹑 to capture a region with grim and slurp. The chat can list your agents, read a pane, see a session's diffs, read your transcribed meetings, and, after you allow it on the approval card, type into a pane, open a new herdr pane or apply a patch |
+| Chat | Chat with Claude (any of your logins or an API key) or a local Ollama model from the island (tool-capable models such as Qwen3 get the same tools as Claude). It opens on a third of the screen; Enter sends, Shift+Enter starts a new line. Pick the model in the header. Hover a message and press 󰆏 to copy its text. `SUPER + A` opens a fresh chat on the defaults (Secretary, `chatModel`, the default account) with the cursor in the box; **Ctrl+A** switches Island/Secretary, **Ctrl+M** the model, **Ctrl+S** the account and **Ctrl+N** starts a new chat. Secretary runs like its `start.sh`: its `secretary.env` 1Password references are resolved once (one prompt, kept until the daemon restarts) and it has the Chrome tools Drop files on the island or press 󰹑 to capture a region with grim and slurp. The chat can list your agents, read a pane, see a session's diffs, read your transcribed meetings, and, after you allow it on the approval card, type into a pane, open a new herdr pane or apply a patch |
 
 Set it up once from a checkout:
 
@@ -398,28 +397,6 @@ repo with its `CLAUDE.md`, rules and skills (`/refresh`, `/book-time`,
 Claude Code's classifier approves or denies each tool call, and only the ones
 it can't decide come to the approval card. Its own rules (preview every
 write and wait for an ok, secrets only as `op://` references) still apply.
-
-### Local
-
-When the offline assistant's launcher is here (`pi-local` from
-[omarchy-overrides](https://github.com/DanielUlisses/omarchy-overrides), see
-`localAgent`), Island Chat gets a **Local** workspace. It asks
-[pi](https://pi.dev) on this laptop's own model, through the same launcher,
-tools, checks and guard as the terminal drop-down, so there is no account or
-model to pick and it works without a network.
-
-- What a check found (`net-check`, `laptop-check`, …) stands on a verdict card
-  in green, amber or red, as the check wrote it, with its steps folded under
-  it. The colour is read from the verdict's words; unclear is amber.
-- Before anything that changes something, the approval card shows why it is
-  asked and the whole command, or what a file will hold. **Always** is for that
-  exact command, until **New**. A question from the assistant shows its
-  options, and "Something else" is typed in the chat.
-- An answer the harness still finds wrong after sending it back carries a
-  warning. `/remember`, `/memories`, `/forget` and `/feedback` work as in the
-  terminal.
-- pi starts with the first question and keeps the conversation until **New**.
-  It reads text files you attach, not pictures.
 
 `~/.config/omarchy-dynamic-island/daemon.json` (optional): `reportToHerdr` (default `true`: a waiting approval
 also shows as "blocked" in herdr's sidebar).

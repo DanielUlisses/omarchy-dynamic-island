@@ -84,7 +84,7 @@ Item {
     visible: !!view.assistant.approval
     x: -island.s(4)
     width: parent.width + island.s(8)
-    height: visible ? (view.assistant.approval.questions.length || view.assistant.approval.reason ? Model.approvalSize(view.assistant.approval).h - island.s(10) : island.s(118)) : 0
+    height: visible ? (view.assistant.approval.questions.length ? Model.approvalSize(view.assistant.approval).h - island.s(10) : island.s(118)) : 0
     island: view.island
     approval: view.assistant.approval
     compact: true
